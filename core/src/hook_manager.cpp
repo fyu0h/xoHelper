@@ -65,6 +65,8 @@ using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
 using NotifySoundPlayFn = void(__fastcall*)(void* tray_obj);
 using TrayMouseHoveredFn = void(__fastcall*)(void* notify_svc);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
+using VoipTrayShowFn = void(__fastcall*)(void* self, void* arg2, void* arg3, void* arg4);
+using VoipRingtonePlayFn = void(__fastcall*)(void* self);
 
 GetSessionVectorFn g_orig_get_session_vector = nullptr;
 GetSessionVectorByKeyFn g_orig_get_session_vector_by_key = nullptr;
@@ -83,7 +85,10 @@ NotifySoundPlayFn g_orig_notify_sound_play = nullptr;
 TrayMouseHoveredFn g_orig_tray_mouse_hovered = nullptr;
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 VoipShowCallFn g_orig_voip_show_call = nullptr;
+VoipTrayShowFn g_orig_voip_tray_show = nullptr;
+VoipRingtonePlayFn g_orig_voip_ringtone_play = nullptr;
 std::atomic<int32_t> g_secret_voip_missed{0};
+std::atomic<ULONGLONG> g_voip_ringtone_mute_until{0};
 
 struct MemoryPatchSite {
     uintptr_t address = 0;
@@ -819,6 +824,7 @@ void __fastcall DetourVoipShowCall(void* voip_ui_service) {
     if (state.IsHidden() && state.BlockVoipWhenHidden() && state.HasSecretFriends()) {
         if (DoesVoipContextMatchSecretFriend(voip_ui_service)) {
             g_secret_voip_missed.fetch_add(1, std::memory_order_relaxed);
+            g_voip_ringtone_mute_until.store(GetTickCount64() + 60000ULL, std::memory_order_release);
             Logger::Instance().Info("Blocked incoming VoIP/video call UI from secret friend.");
             return;
         }
@@ -826,6 +832,39 @@ void __fastcall DetourVoipShowCall(void* voip_ui_service) {
     }
     if (g_orig_voip_show_call) {
         g_orig_voip_show_call(voip_ui_service);
+    }
+}
+
+void __fastcall DetourVoipTrayShow(void* self, void* arg2, void* arg3, void* arg4) {
+    auto& state = SecretState::Instance();
+    if (state.IsHidden() && state.BlockVoipWhenHidden() && state.HasSecretFriends()) {
+        if (DoesVoipContextMatchSecretFriend(self) ||
+            DoesVoipContextMatchSecretFriend(arg2) ||
+            DoesVoipContextMatchSecretFriend(arg3)) {
+            g_secret_voip_missed.fetch_add(1, std::memory_order_relaxed);
+            g_voip_ringtone_mute_until.store(GetTickCount64() + 60000ULL, std::memory_order_release);
+            Logger::Instance().Info("Blocked incoming VOIPTrayWindow banner from secret friend.");
+            return;
+        }
+        Logger::Instance().Info("DetourVoipTrayShow invoked (hidden), caller did not match secret_friends.");
+    }
+    if (g_orig_voip_tray_show) {
+        g_orig_voip_tray_show(self, arg2, arg3, arg4);
+    }
+}
+
+void __fastcall DetourVoipRingtonePlay(void* self) {
+    auto& state = SecretState::Instance();
+    if (state.IsHidden() && state.BlockVoipWhenHidden() && state.HasSecretFriends()) {
+        const ULONGLONG now = GetTickCount64();
+        if (now < g_voip_ringtone_mute_until.load(std::memory_order_acquire) ||
+            DoesVoipContextMatchSecretFriend(self)) {
+            Logger::Instance().Info("Muted VoIP incoming ringtone for blocked secret call.");
+            return;
+        }
+    }
+    if (g_orig_voip_ringtone_play) {
+        g_orig_voip_ringtone_play(self);
     }
 }
 
@@ -1108,11 +1147,22 @@ std::vector<SessionSummary> HookManager::ListSessions() const {
         std::lock_guard<std::mutex> slk(g_snapshot_mutex);
         snap = g_session_snapshot;
     }
+    if (snap.empty()) {
+        EnumWindows(InvalidateProcessWindowsProc, static_cast<LPARAM>(GetCurrentProcessId()));
+    }
     auto& state = SecretState::Instance();
-    out.reserve(snap.size());
+    std::unordered_set<std::string> seen;
+    out.reserve(snap.size() + 8);
     for (const auto& [wxid, disp] : snap) {
         bool sec = state.IsSecretFriend(wxid) || state.IsSecretFriend(disp);
         out.push_back({wxid, disp, sec});
+        seen.insert(wxid);
+    }
+    for (const auto& sec_id : state.GetSecretFriends()) {
+        if (seen.find(sec_id) == seen.end()) {
+            out.push_back({sec_id, sec_id, true});
+            seen.insert(sec_id);
+        }
     }
     return out;
 }
@@ -1287,6 +1337,24 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                             Logger::Instance().Info("Enabled tray_mouse_hovered hook successfully.");
                         } else {
                             Logger::Instance().Error("Failed to create/enable tray_mouse_hovered hook.");
+                        }
+                    } else if (name == "voip_tray_show") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipTrayShow),
+                                          reinterpret_cast<void**>(&g_orig_voip_tray_show)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled voip_tray_show hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable voip_tray_show hook.");
+                        }
+                    } else if (name == "voip_ringtone_play") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipRingtonePlay),
+                                          reinterpret_cast<void**>(&g_orig_voip_ringtone_play)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled voip_ringtone_play hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable voip_ringtone_play hook.");
                         }
                     }
                 } else {

@@ -195,6 +195,12 @@ public partial class MainWindow : Window
                 : $"当前可见 - WeChat {ver} (PID {pid})";
             StatusDetail.Text = $"会话 {total} | 已藏 {hiddenCnt} | 隐藏未读 {secretUnread} | 左上角暗记 / 搜索过滤 / 右侧清屏 / 防撤回";
 
+            int savedSecCnt = resp["secret_friends"]?.AsArray().Count ?? 0;
+            if (total > 0 && _allSessions.Count <= savedSecCnt)
+            {
+                await RefreshSessionsAsync();
+            }
+
             if (syncSettingsUi && resp["settings"] is JsonObject s)
             {
                 ChkAutoHide.IsChecked = s["auto_hide_on_focus_loss"]?.GetValue<bool>() ?? true;

@@ -114,6 +114,16 @@ uint32_t SecretState::AutoHideDelayMs() const {
     return config_.auto_hide_delay_ms;
 }
 
+bool SecretState::DialogLeaveHideEnabled() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return config_.dialog_leave_hide_enabled;
+}
+
+uint32_t SecretState::DialogLeaveHideDelayMs() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return config_.dialog_leave_hide_delay_ms;
+}
+
 bool SecretState::IdleHideEnabled() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return config_.idle_hide_enabled;

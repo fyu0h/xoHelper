@@ -167,11 +167,42 @@ void HotkeyManager::ThreadMain() {
                     focus_lost_since = 0;
                 }
 
-                // 2. Idle / inactive secret-friend dialog auto-hide (0ms = immediate hide on leaving secret dialog)
+                // 2. Dialog-leave auto-hide (0ms = immediate hide upon clicking away from secret friend)
+                if (!hid_now && SecretState::Instance().DialogLeaveHideEnabled()) {
+                    const ULONGLONG leave_ms =
+                        static_cast<ULONGLONG>(SecretState::Instance().DialogLeaveHideDelayMs());
+                    if (HookManager::Instance().IsActiveChatSecret()) {
+                        had_active_secret_dialog = true;
+                        inactive_dialog_since = 0;
+                    } else {
+                        // Give a short grace window (5s) right after hotkey toggle before entering any secret chat.
+                        const ULONGLONG effective_ms =
+                            (had_active_secret_dialog || leave_ms >= 5000ULL) ? leave_ms : 5000ULL;
+                        if (effective_ms == 0) {
+                            Logger::Instance().Info("Left secret-friend dialog (0ms) -> auto-hiding secret friends");
+                            SecretState::Instance().SetHidden(true);
+                            focus_lost_since = 0;
+                            inactive_dialog_since = 0;
+                            had_active_secret_dialog = false;
+                            hid_now = true;
+                        } else if (inactive_dialog_since == 0) {
+                            inactive_dialog_since = now;
+                        } else if (now - inactive_dialog_since >= effective_ms) {
+                            Logger::Instance().Info("Secret-friend dialog inactive timeout -> auto-hiding secret friends");
+                            SecretState::Instance().SetHidden(true);
+                            focus_lost_since = 0;
+                            inactive_dialog_since = 0;
+                            had_active_secret_dialog = false;
+                            hid_now = true;
+                        }
+                    }
+                } else if (!hid_now) {
+                    inactive_dialog_since = 0;
+                }
+
+                // 3. Keyboard/mouse input idle auto-hide
                 if (!hid_now && SecretState::Instance().IdleHideEnabled()) {
                     const ULONGLONG idle_ms = static_cast<ULONGLONG>(SecretState::Instance().IdleHideDelayMs());
-
-                    // 2a. User input idle timeout (when delay > 0, hides if user walks away)
                     if (idle_ms > 0) {
                         LASTINPUTINFO lii{};
                         lii.cbSize = sizeof(lii);
@@ -183,41 +214,9 @@ void HotkeyManager::ThreadMain() {
                                 focus_lost_since = 0;
                                 inactive_dialog_since = 0;
                                 had_active_secret_dialog = false;
-                                hid_now = true;
                             }
                         }
                     }
-
-                    // 2b. Secret-friend dialog not active inside WeChat
-                    if (!hid_now) {
-                        if (HookManager::Instance().IsActiveChatSecret()) {
-                            had_active_secret_dialog = true;
-                            inactive_dialog_since = 0;
-                        } else {
-                            // If 0ms and user already entered a secret chat then clicked away -> hide immediately.
-                            // If user just pressed hotkey and hasn't clicked a secret chat yet, allow a short grace window (5s)
-                            // so they have time to click the friend when delay is set to 0ms.
-                            const ULONGLONG effective_ms =
-                                (had_active_secret_dialog || idle_ms >= 5000ULL) ? idle_ms : 5000ULL;
-                            if (effective_ms == 0) {
-                                Logger::Instance().Info("Left secret-friend dialog (0ms) -> auto-hiding secret friends");
-                                SecretState::Instance().SetHidden(true);
-                                focus_lost_since = 0;
-                                inactive_dialog_since = 0;
-                                had_active_secret_dialog = false;
-                            } else if (inactive_dialog_since == 0) {
-                                inactive_dialog_since = now;
-                            } else if (now - inactive_dialog_since >= effective_ms) {
-                                Logger::Instance().Info("Secret-friend dialog inactive timeout -> auto-hiding secret friends");
-                                SecretState::Instance().SetHidden(true);
-                                focus_lost_since = 0;
-                                inactive_dialog_since = 0;
-                                had_active_secret_dialog = false;
-                            }
-                        }
-                    }
-                } else if (!hid_now) {
-                    inactive_dialog_since = 0;
                 }
             } else {
                 focus_lost_since = 0;

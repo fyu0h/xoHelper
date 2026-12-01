@@ -35,6 +35,8 @@ public static class RuntimeExtractor
               },
               "auto_hide_on_focus_loss": true,
               "auto_hide_delay_ms": 1500,
+              "dialog_leave_hide_enabled": true,
+              "dialog_leave_hide_delay_ms": 1000,
               "idle_hide_enabled": true,
               "idle_hide_delay_ms": 30000,
               "clear_right_pane_on_hide": true,

@@ -106,9 +106,14 @@
                             <TextBlock Text="失焦延时 (毫秒，0=不等待):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBox x:Name="TxtAutoHideDelay" Width="80" Text="1500" VerticalContentAlignment="Center" Padding="4,2"/>
                         </StackPanel>
-                        <CheckBox x:Name="ChkIdleHide" Content="密友对话框未激活或无操作后自动隐藏" IsChecked="True" Margin="0,4"/>
+                        <CheckBox x:Name="ChkDialogLeaveHide" Content="切离密友对话框后自动隐藏" IsChecked="True" Margin="0,4"/>
+                        <StackPanel Orientation="Horizontal" Margin="20,4,0,6">
+                            <TextBlock Text="切离延时 (毫秒，0=切离即藏):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="TxtDialogLeaveDelayMs" Width="80" Text="1000" VerticalContentAlignment="Center" Padding="4,2"/>
+                        </StackPanel>
+                        <CheckBox x:Name="ChkIdleHide" Content="键盘鼠标无操作后自动隐藏" IsChecked="True" Margin="0,4"/>
                         <StackPanel Orientation="Horizontal" Margin="20,4,0,8">
-                            <TextBlock Text="未激活/无操作延时 (毫秒，0=切离即藏):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="无操作延时 (毫秒):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBox x:Name="TxtIdleHideDelayMs" Width="80" Text="30000" VerticalContentAlignment="Center" Padding="4,2"/>
                         </StackPanel>
                         <CheckBox x:Name="ChkClearRightPane" Content="隐藏时自动清屏右侧对话窗口" IsChecked="True" Margin="0,4"/>

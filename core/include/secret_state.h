@@ -32,6 +32,8 @@ public:
     HotkeyConfig GetHotkeyConfig() const;
     bool AutoHideOnFocusLoss() const;
     uint32_t AutoHideDelayMs() const;
+    bool DialogLeaveHideEnabled() const;
+    uint32_t DialogLeaveHideDelayMs() const;
     bool IdleHideEnabled() const;
     uint32_t IdleHideDelayMs() const;
     bool ClearRightPaneOnHide() const;

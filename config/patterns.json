@@ -65,6 +65,12 @@
               "pattern": "E8 ?? ?? ?? ?? 90 48 8D 8D 10 02 00 00 E8 ?? ?? ?? ?? 90 84 C0 0F 84 ?? ?? ?? ?? B9",
               "offset": 21,
               "enabled": true
+            },
+            "voip_ui_show_call": {
+              "description": "VoipUIService::ShowCallWindow (RVA 0x6444990, blocks incoming voice/video call UI for secret friends)",
+              "pattern": "55 41 56 56 57 53 48 81 EC 10 07 00 00 48 8D AC 24 80 00 00 00 48 C7 85 88 06 00 00 FE FF FF FF 48 89 CF 48 8D B1 78 01 00 00 48 89 F1 E8 ?? ?? ?? ?? 48 8D 9F 88 00 00",
+              "offset": 0,
+              "enabled": true
             }
           }
         }

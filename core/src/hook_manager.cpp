@@ -58,6 +58,7 @@ using SearchSectionVisibleCountFn = int(__fastcall*)(void* section);
 using SearchSectionGetItemAtFn = void*(__fastcall*)(void* section, void* out_sp, int index);
 using FlashWindowExFn = BOOL(WINAPI*)(PFLASHWINFO pfwi);
 using ShellNotifyIconWFn = BOOL(WINAPI*)(DWORD dwMessage, PNOTIFYICONDATAW lpData);
+using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 
 GetSessionVectorFn g_orig_get_session_vector = nullptr;
 GetSessionVectorByKeyFn g_orig_get_session_vector_by_key = nullptr;
@@ -68,6 +69,8 @@ SearchSectionVisibleCountFn g_orig_search_visible_count = nullptr;
 SearchSectionGetItemAtFn g_orig_search_get_item_at = nullptr;
 FlashWindowExFn g_orig_flash_window_ex = nullptr;
 ShellNotifyIconWFn g_orig_shell_notify_icon_w = nullptr;
+VoipShowCallFn g_orig_voip_show_call = nullptr;
+std::atomic<int32_t> g_secret_voip_missed{0};
 
 struct MemoryPatchSite {
     uintptr_t address = 0;
@@ -593,6 +596,56 @@ BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
     return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, lpData) : TRUE;
 }
 
+bool DoesVoipContextMatchSecretFriend(const void* voip_ui_service) {
+    if (!voip_ui_service) return false;
+    const auto secrets = SecretState::Instance().GetSecretFriends();
+    if (secrets.empty()) return false;
+
+    char buf[256]{};
+    wchar_t wbuf[256]{};
+    size_t len = 0;
+
+    // Scan CallContext (voip_ui_service + 0x88 .. 0x260) for caller wxid / display name.
+    for (size_t off = 0x88; off <= 0x260; off += 8) {
+        if (TryReadWxidSafe(voip_ui_service, off, buf, sizeof(buf), &len)) {
+            for (const auto& s : secrets) {
+                if (s.size() == len && std::memcmp(s.data(), buf, len) == 0) return true;
+            }
+        }
+        if (TryReadQStringSafe(voip_ui_service, off, wbuf, 256, &len)) {
+            std::string u8 = WideToUtf8(std::wstring(wbuf, len));
+            for (const auto& s : secrets) {
+                if (s == u8) return true;
+            }
+        }
+        void* sub = nullptr;
+        if (TryReadPtrSafe(voip_ui_service, off, &sub)) {
+            for (size_t soff = 0x00; soff <= 0x80; soff += 8) {
+                if (TryReadWxidSafe(sub, soff, buf, sizeof(buf), &len)) {
+                    for (const auto& s : secrets) {
+                        if (s.size() == len && std::memcmp(s.data(), buf, len) == 0) return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+void __fastcall DetourVoipShowCall(void* voip_ui_service) {
+    auto& state = SecretState::Instance();
+    if (state.IsHidden() && state.BlockVoipWhenHidden() && state.HasSecretFriends()) {
+        if (DoesVoipContextMatchSecretFriend(voip_ui_service)) {
+            g_secret_voip_missed.fetch_add(1, std::memory_order_relaxed);
+            Logger::Instance().Info("Blocked incoming VoIP/video call UI from secret friend.");
+            return;
+        }
+    }
+    if (g_orig_voip_show_call) {
+        g_orig_voip_show_call(voip_ui_service);
+    }
+}
+
 bool WriteMemoryBytes(uintptr_t addr, const uint8_t* bytes, size_t len) {
     DWORD old_prot = 0;
     if (!VirtualProtect(reinterpret_cast<LPVOID>(addr), len, PAGE_EXECUTE_READWRITE, &old_prot)) {
@@ -842,7 +895,8 @@ size_t HookManager::GetLastHiddenSessions() const {
 }
 
 int32_t HookManager::GetSecretUnreadCount() const {
-    return g_secret_unread_count.load(std::memory_order_relaxed);
+    return g_secret_unread_count.load(std::memory_order_relaxed) +
+           g_secret_voip_missed.load(std::memory_order_relaxed);
 }
 
 std::vector<FoundFriend> HookManager::FindFriendsByKeyword(const std::string& keyword, uint32_t timeout_ms) {
@@ -1016,6 +1070,15 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                         } else {
                             Logger::Instance().Error("Failed to create/enable search_result_get_item hook.");
                         }
+                    } else if (name == "voip_ui_show_call") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipShowCall),
+                                          reinterpret_cast<void**>(&g_orig_voip_show_call)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled voip_ui_show_call hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable voip_ui_show_call hook.");
+                        }
                     }
                 } else {
                     Logger::Instance().Warn("Pattern not uniquely matched for hook: " + name);
@@ -1090,6 +1153,9 @@ void HookManager::Shutdown() {
 void HookManager::NotifyVisibilityChanged(bool is_hidden) {
     Logger::Instance().Info(std::string("HookManager notified visibility -> ") +
                             (is_hidden ? "HIDDEN" : "VISIBLE"));
+    if (!is_hidden) {
+        g_secret_voip_missed.store(0, std::memory_order_relaxed);
+    }
     g_reload_pending.store(true, std::memory_order_release);
     DWORD ui_tid = g_ui_thread_id.load(std::memory_order_acquire);
     if (ui_tid != 0) {

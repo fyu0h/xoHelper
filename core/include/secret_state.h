@@ -34,6 +34,7 @@ public:
     uint32_t AutoHideDelayMs() const;
     bool ClearRightPaneOnHide() const;
     bool MuteNotificationsWhenHidden() const;
+    bool BlockVoipWhenHidden() const;
     bool AntiRevokeEnabled() const;
     SettingsConfig GetSettingsSnapshot() const;
     void UpdateSettings(const SettingsConfig& new_cfg);

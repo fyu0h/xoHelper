@@ -124,6 +124,11 @@ bool SecretState::MuteNotificationsWhenHidden() const {
     return config_.mute_notifications_when_hidden;
 }
 
+bool SecretState::BlockVoipWhenHidden() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return config_.block_voip_when_hidden;
+}
+
 bool SecretState::AntiRevokeEnabled() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return config_.anti_revoke;

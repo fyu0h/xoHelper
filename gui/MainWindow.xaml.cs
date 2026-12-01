@@ -201,6 +201,7 @@ public partial class MainWindow : Window
                 TxtAutoHideDelay.Text = (s["auto_hide_delay_ms"]?.GetValue<int>() ?? 1500).ToString();
                 ChkClearRightPane.IsChecked = s["clear_right_pane_on_hide"]?.GetValue<bool>() ?? true;
                 ChkMuteNotifications.IsChecked = s["mute_notifications_when_hidden"]?.GetValue<bool>() ?? true;
+                ChkBlockVoip.IsChecked = s["block_voip_when_hidden"]?.GetValue<bool>() ?? true;
                 ChkAntiRevoke.IsChecked = s["anti_revoke"]?.GetValue<bool>() ?? true;
 
                 if (s["hotkey"] is JsonObject hk)
@@ -406,6 +407,7 @@ public partial class MainWindow : Window
             auto_hide_delay_ms = delayMs,
             clear_right_pane_on_hide = ChkClearRightPane.IsChecked == true,
             mute_notifications_when_hidden = ChkMuteNotifications.IsChecked == true,
+            block_voip_when_hidden = ChkBlockVoip.IsChecked == true,
             anti_revoke = ChkAntiRevoke.IsChecked == true,
         });
         FooterLog.Text = resp != null ? "全部设置已保存并热生效！" : "本地守护/自启设置已保存；核心引擎未注入。";

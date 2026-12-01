@@ -23,6 +23,7 @@ struct SettingsConfig {
     uint32_t auto_hide_delay_ms = 1500;
     bool clear_right_pane_on_hide = true;
     bool mute_notifications_when_hidden = true;
+    bool block_voip_when_hidden = true;
     bool anti_revoke = true;
     std::unordered_set<std::string> secret_friends;
 
@@ -61,6 +62,9 @@ struct SettingsConfig {
             if (j.contains("mute_notifications_when_hidden") && j["mute_notifications_when_hidden"].is_boolean()) {
                 cfg.mute_notifications_when_hidden = j["mute_notifications_when_hidden"].get<bool>();
             }
+            if (j.contains("block_voip_when_hidden") && j["block_voip_when_hidden"].is_boolean()) {
+                cfg.block_voip_when_hidden = j["block_voip_when_hidden"].get<bool>();
+            }
             if (j.contains("anti_revoke") && j["anti_revoke"].is_boolean()) {
                 cfg.anti_revoke = j["anti_revoke"].get<bool>();
             }
@@ -87,6 +91,7 @@ struct SettingsConfig {
         j["auto_hide_delay_ms"] = auto_hide_delay_ms;
         j["clear_right_pane_on_hide"] = clear_right_pane_on_hide;
         j["mute_notifications_when_hidden"] = mute_notifications_when_hidden;
+        j["block_voip_when_hidden"] = block_voip_when_hidden;
         j["anti_revoke"] = anti_revoke;
         j["secret_friends"] = std::vector<std::string>(secret_friends.begin(), secret_friends.end());
         std::ofstream ofs(path);

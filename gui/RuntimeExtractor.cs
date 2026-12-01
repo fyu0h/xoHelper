@@ -37,6 +37,7 @@ public static class RuntimeExtractor
               "auto_hide_delay_ms": 1500,
               "clear_right_pane_on_hide": true,
               "mute_notifications_when_hidden": true,
+              "block_voip_when_hidden": true,
               "anti_revoke": true,
               "secret_friends": []
             }

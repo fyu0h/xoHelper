@@ -323,13 +323,58 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     }
 
     auto& state = SecretState::Instance();
+    const uint64_t hash = ComputeVectorPointerHash(src->first, src->last);
+
     if (!state.IsHidden() || !state.HasSecretFriends()) {
         g_last_hidden_sessions.store(0, std::memory_order_relaxed);
+        g_secret_unread_count.store(0, std::memory_order_relaxed);
+
+        // Still capture/refresh the GUI session snapshot even when secret_friends is empty
+        // or currently visible, so first-time users can immediately pick friends in the UI.
+        static std::atomic<uint64_t> g_last_passthrough_snap_hash{0};
+        if (g_last_passthrough_snap_hash.load(std::memory_order_relaxed) != hash) {
+            std::vector<std::pair<std::string, std::string>> snapshot;
+            const size_t snap_limit = (std::min)(count, size_t{2000});
+            snapshot.reserve(snap_limit);
+            size_t private_chat_count = 0;
+            char field_buf[256]{};
+            char disp_buf[256]{};
+            for (const RawSharedPtr* it = src->first; it != src->last && snapshot.size() < snap_limit; ++it) {
+                size_t field_len = 0;
+                size_t disp_len = 0;
+                if (!TryReadWxidSafe(it->ptr, g_wxid_offset, field_buf, sizeof(field_buf), &field_len)) {
+                    continue;
+                }
+                std::string wxid_str(field_buf, field_len);
+                std::string disp_str;
+                if (TryReadWxidSafe(it->ptr, kDisplayNameOffset, disp_buf, sizeof(disp_buf), &disp_len)) {
+                    disp_str.assign(disp_buf, disp_len);
+                }
+                bool is_secret = state.IsSecretFriend(wxid_str) ||
+                                 (!disp_str.empty() && state.IsSecretFriend(disp_str));
+                bool is_official = wxid_str.rfind("gh_", 0) == 0 ||
+                                   wxid_str == "brandservicesessionholder" ||
+                                   wxid_str == "newsapp" ||
+                                   wxid_str == "fmessage";
+                if (!is_official || is_secret) {
+                    if (wxid_str.find("@chatroom") == std::string::npos && !is_official) {
+                        ++private_chat_count;
+                    }
+                    snapshot.emplace_back(wxid_str, disp_str.empty() ? wxid_str : disp_str);
+                }
+            }
+            if (!snapshot.empty() && private_chat_count > 0) {
+                std::lock_guard<std::mutex> slk(g_snapshot_mutex);
+                if (snapshot.size() >= g_session_snapshot.size() / 2 || g_session_snapshot.empty()) {
+                    g_session_snapshot = std::move(snapshot);
+                    g_last_passthrough_snap_hash.store(hash, std::memory_order_relaxed);
+                }
+            }
+        }
         return src;
     }
 
     const uint64_t rev = state.GetRevision();
-    const uint64_t hash = ComputeVectorPointerHash(src->first, src->last);
 
     std::lock_guard<std::mutex> lock(g_shadow_mutex);
     auto& entry_ptr = g_shadow_cache[src];

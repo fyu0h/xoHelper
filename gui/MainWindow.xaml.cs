@@ -205,6 +205,7 @@ public partial class MainWindow : Window
                 TxtIdleHideDelayMs.Text = (s["idle_hide_delay_ms"]?.GetValue<int>() ?? 30000).ToString();
                 ChkClearRightPane.IsChecked = s["clear_right_pane_on_hide"]?.GetValue<bool>() ?? true;
                 ChkMuteNotifications.IsChecked = s["mute_notifications_when_hidden"]?.GetValue<bool>() ?? true;
+                ChkMuteSound.IsChecked = s["mute_sound_when_hidden"]?.GetValue<bool>() ?? true;
                 ChkBlockVoip.IsChecked = s["block_voip_when_hidden"]?.GetValue<bool>() ?? true;
                 ChkAntiRevoke.IsChecked = s["anti_revoke"]?.GetValue<bool>() ?? true;
 
@@ -417,6 +418,7 @@ public partial class MainWindow : Window
             idle_hide_delay_ms = idleMs,
             clear_right_pane_on_hide = ChkClearRightPane.IsChecked == true,
             mute_notifications_when_hidden = ChkMuteNotifications.IsChecked == true,
+            mute_sound_when_hidden = ChkMuteSound.IsChecked == true,
             block_voip_when_hidden = ChkBlockVoip.IsChecked == true,
             anti_revoke = ChkAntiRevoke.IsChecked == true,
         });

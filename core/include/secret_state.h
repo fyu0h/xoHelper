@@ -38,6 +38,7 @@ public:
     uint32_t IdleHideDelayMs() const;
     bool ClearRightPaneOnHide() const;
     bool MuteNotificationsWhenHidden() const;
+    bool MuteSoundWhenHidden() const;
     bool BlockVoipWhenHidden() const;
     bool AntiRevokeEnabled() const;
     SettingsConfig GetSettingsSnapshot() const;

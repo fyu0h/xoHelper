@@ -122,6 +122,7 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                 {"idle_hide_delay_ms", snap_cfg.idle_hide_delay_ms},
                 {"clear_right_pane_on_hide", snap_cfg.clear_right_pane_on_hide},
                 {"mute_notifications_when_hidden", snap_cfg.mute_notifications_when_hidden},
+                {"mute_sound_when_hidden", snap_cfg.mute_sound_when_hidden},
                 {"block_voip_when_hidden", snap_cfg.block_voip_when_hidden},
                 {"anti_revoke", snap_cfg.anti_revoke},
             };
@@ -193,6 +194,9 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
             }
             if (req.contains("mute_notifications_when_hidden") && req["mute_notifications_when_hidden"].is_boolean()) {
                 cfg.mute_notifications_when_hidden = req["mute_notifications_when_hidden"].get<bool>();
+            }
+            if (req.contains("mute_sound_when_hidden") && req["mute_sound_when_hidden"].is_boolean()) {
+                cfg.mute_sound_when_hidden = req["mute_sound_when_hidden"].get<bool>();
             }
             if (req.contains("block_voip_when_hidden") && req["block_voip_when_hidden"].is_boolean()) {
                 cfg.block_voip_when_hidden = req["block_voip_when_hidden"].get<bool>();

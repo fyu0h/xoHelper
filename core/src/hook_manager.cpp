@@ -62,6 +62,7 @@ using ShellNotifyIconWFn = BOOL(WINAPI*)(DWORD dwMessage, PNOTIFYICONDATAW lpDat
 using PlaySoundWFn = BOOL(WINAPI*)(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound);
 using PlaySoundAFn = BOOL(WINAPI*)(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound);
 using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
+using NotifySoundPlayFn = void(__fastcall*)(void* tray_obj);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 
 GetSessionVectorFn g_orig_get_session_vector = nullptr;
@@ -77,6 +78,7 @@ ShellNotifyIconWFn g_orig_shell_notify_icon_w = nullptr;
 PlaySoundWFn g_orig_play_sound_w = nullptr;
 PlaySoundAFn g_orig_play_sound_a = nullptr;
 MessageBeepFn g_orig_message_beep = nullptr;
+NotifySoundPlayFn g_orig_notify_sound_play = nullptr;
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 VoipShowCallFn g_orig_voip_show_call = nullptr;
 std::atomic<int32_t> g_secret_voip_missed{0};
@@ -709,10 +711,20 @@ BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
     return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, lpData) : TRUE;
 }
 
+void __fastcall DetourNotifySoundPlay(void* tray_obj) {
+    if (SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteSoundWhenHidden()) {
+        return;  // Suppress WeChat internal :/multimedia/wav/wechat_notify.wav playback while hidden.
+    }
+    if (g_orig_notify_sound_play) {
+        g_orig_notify_sound_play(tray_obj);
+    }
+}
+
 BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
     if (pszSound != nullptr &&
         SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        SecretState::Instance().MuteSoundWhenHidden()) {
         return TRUE;  // Suppress new-message notification sound while hidden.
     }
     return g_orig_play_sound_w ? g_orig_play_sound_w(pszSound, hmod, fdwSound) : TRUE;
@@ -721,7 +733,7 @@ BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
 BOOL WINAPI DetourPlaySoundA(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound) {
     if (pszSound != nullptr &&
         SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        SecretState::Instance().MuteSoundWhenHidden()) {
         return TRUE;
     }
     return g_orig_play_sound_a ? g_orig_play_sound_a(pszSound, hmod, fdwSound) : TRUE;
@@ -729,7 +741,7 @@ BOOL WINAPI DetourPlaySoundA(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound) {
 
 BOOL WINAPI DetourMessageBeep(UINT uType) {
     if (SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        SecretState::Instance().MuteSoundWhenHidden()) {
         return TRUE;
     }
     return g_orig_message_beep ? g_orig_message_beep(uType) : TRUE;
@@ -1225,6 +1237,15 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                             Logger::Instance().Info("Enabled voip_ui_show_call hook successfully.");
                         } else {
                             Logger::Instance().Error("Failed to create/enable voip_ui_show_call hook.");
+                        }
+                    } else if (name == "notify_sound_play") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourNotifySoundPlay),
+                                          reinterpret_cast<void**>(&g_orig_notify_sound_play)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled notify_sound_play hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable notify_sound_play hook.");
                         }
                     }
                 } else {

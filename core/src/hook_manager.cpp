@@ -759,6 +759,30 @@ BOOL WINAPI DetourMessageBeep(UINT uType) {
     return g_orig_message_beep ? g_orig_message_beep(uType) : TRUE;
 }
 
+bool MatchSecretInString(const std::string& val, const std::vector<std::string>& secrets) {
+    if (val.empty()) return false;
+    for (const auto& s : secrets) {
+        if (s == val) return true;
+        if (s.size() >= 6 && val.find(s) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool ScanObjectForSecret(const void* obj, size_t max_off, const std::vector<std::string>& secrets,
+                         char* buf, size_t buf_cap, wchar_t* wbuf, size_t wbuf_cap) {
+    if (!obj) return false;
+    size_t len = 0;
+    for (size_t off = 0x00; off <= max_off; off += 8) {
+        if (TryReadWxidSafe(obj, off, buf, buf_cap, &len)) {
+            if (MatchSecretInString(std::string(buf, len), secrets)) return true;
+        }
+        if (TryReadQStringSafe(obj, off, wbuf, wbuf_cap, &len)) {
+            if (MatchSecretInString(WideToUtf8(std::wstring(wbuf, len)), secrets)) return true;
+        }
+    }
+    return false;
+}
+
 bool DoesVoipContextMatchSecretFriend(const void* voip_ui_service) {
     if (!voip_ui_service) return false;
     const auto secrets = SecretState::Instance().GetSecretFriends();
@@ -766,29 +790,24 @@ bool DoesVoipContextMatchSecretFriend(const void* voip_ui_service) {
 
     char buf[256]{};
     wchar_t wbuf[256]{};
-    size_t len = 0;
 
-    // Scan CallContext (voip_ui_service + 0x88 .. 0x260) for caller wxid / display name.
-    for (size_t off = 0x88; off <= 0x260; off += 8) {
-        if (TryReadWxidSafe(voip_ui_service, off, buf, sizeof(buf), &len)) {
-            for (const auto& s : secrets) {
-                if (s.size() == len && std::memcmp(s.data(), buf, len) == 0) return true;
-            }
-        }
-        if (TryReadQStringSafe(voip_ui_service, off, wbuf, 256, &len)) {
-            std::string u8 = WideToUtf8(std::wstring(wbuf, len));
-            for (const auto& s : secrets) {
-                if (s == u8) return true;
-            }
-        }
+    // Level 0: inline fields in VoipUIService / CallContext (0x00 .. 0x300)
+    if (ScanObjectForSecret(voip_ui_service, 0x300, secrets, buf, sizeof(buf), wbuf, 256)) {
+        return true;
+    }
+
+    // Level 1 & Level 2: dereference pointers inside VoipUIService (0x00 .. 0x300)
+    for (size_t off = 0x00; off <= 0x300; off += 8) {
         void* sub = nullptr;
-        if (TryReadPtrSafe(voip_ui_service, off, &sub)) {
-            for (size_t soff = 0x00; soff <= 0x80; soff += 8) {
-                if (TryReadWxidSafe(sub, soff, buf, sizeof(buf), &len)) {
-                    for (const auto& s : secrets) {
-                        if (s.size() == len && std::memcmp(s.data(), buf, len) == 0) return true;
-                    }
-                }
+        if (!TryReadPtrSafe(voip_ui_service, off, &sub) || !sub) continue;
+        if (ScanObjectForSecret(sub, 0x300, secrets, buf, sizeof(buf), wbuf, 256)) {
+            return true;
+        }
+        for (size_t soff = 0x00; soff <= 0x140; soff += 8) {
+            void* sub2 = nullptr;
+            if (!TryReadPtrSafe(sub, soff, &sub2) || !sub2) continue;
+            if (ScanObjectForSecret(sub2, 0x200, secrets, buf, sizeof(buf), wbuf, 256)) {
+                return true;
             }
         }
     }
@@ -803,6 +822,7 @@ void __fastcall DetourVoipShowCall(void* voip_ui_service) {
             Logger::Instance().Info("Blocked incoming VoIP/video call UI from secret friend.");
             return;
         }
+        Logger::Instance().Info("DetourVoipShowCall invoked (hidden), caller did not match secret_friends.");
     }
     if (g_orig_voip_show_call) {
         g_orig_voip_show_call(voip_ui_service);

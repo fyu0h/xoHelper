@@ -107,7 +107,7 @@
                             <TextBox x:Name="TxtAutoHideDelay" Width="80" Text="1500" VerticalContentAlignment="Center" Padding="4,2"/>
                         </StackPanel>
                         <CheckBox x:Name="ChkClearRightPane" Content="隐藏时自动清屏右侧对话窗口" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkMuteNotifications" Content="隐藏状态下屏蔽任务栏闪烁与托盘气泡提醒" IsChecked="True" Margin="0,4"/>
+                        <CheckBox x:Name="ChkMuteNotifications" Content="隐藏状态下屏蔽任务栏/托盘闪烁、气泡弹窗与消息提示音" IsChecked="True" Margin="0,4"/>
                         <CheckBox x:Name="ChkBlockVoip" Content="隐藏状态下屏蔽密友语音/视频来电弹窗与响铃（自动亮起左上角暗记）" IsChecked="True" Margin="0,4"/>
                         <StackPanel Orientation="Horizontal" Margin="0,4">
                             <CheckBox x:Name="ChkCovertDot" Content="屏幕左上角显示未读暗记（5px 微点，鼠标穿透，仅隐藏态有未读时亮起）" IsChecked="True" VerticalAlignment="Center"/>

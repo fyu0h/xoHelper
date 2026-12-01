@@ -59,6 +59,9 @@ using SearchSectionGetItemAtFn = void*(__fastcall*)(void* section, void* out_sp,
 using FlashWindowExFn = BOOL(WINAPI*)(PFLASHWINFO pfwi);
 using FlashWindowFn = BOOL(WINAPI*)(HWND hWnd, BOOL bInvert);
 using ShellNotifyIconWFn = BOOL(WINAPI*)(DWORD dwMessage, PNOTIFYICONDATAW lpData);
+using PlaySoundWFn = BOOL(WINAPI*)(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound);
+using PlaySoundAFn = BOOL(WINAPI*)(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound);
+using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 
 GetSessionVectorFn g_orig_get_session_vector = nullptr;
@@ -71,6 +74,9 @@ SearchSectionGetItemAtFn g_orig_search_get_item_at = nullptr;
 FlashWindowExFn g_orig_flash_window_ex = nullptr;
 FlashWindowFn g_orig_flash_window = nullptr;
 ShellNotifyIconWFn g_orig_shell_notify_icon_w = nullptr;
+PlaySoundWFn g_orig_play_sound_w = nullptr;
+PlaySoundAFn g_orig_play_sound_a = nullptr;
+MessageBeepFn g_orig_message_beep = nullptr;
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 VoipShowCallFn g_orig_voip_show_call = nullptr;
 std::atomic<int32_t> g_secret_voip_missed{0};
@@ -703,6 +709,32 @@ BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
     return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, lpData) : TRUE;
 }
 
+BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
+    if (pszSound != nullptr &&
+        SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        return TRUE;  // Suppress new-message notification sound while hidden.
+    }
+    return g_orig_play_sound_w ? g_orig_play_sound_w(pszSound, hmod, fdwSound) : TRUE;
+}
+
+BOOL WINAPI DetourPlaySoundA(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound) {
+    if (pszSound != nullptr &&
+        SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        return TRUE;
+    }
+    return g_orig_play_sound_a ? g_orig_play_sound_a(pszSound, hmod, fdwSound) : TRUE;
+}
+
+BOOL WINAPI DetourMessageBeep(UINT uType) {
+    if (SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        return TRUE;
+    }
+    return g_orig_message_beep ? g_orig_message_beep(uType) : TRUE;
+}
+
 bool DoesVoipContextMatchSecretFriend(const void* voip_ui_service) {
     if (!voip_ui_service) return false;
     const auto secrets = SecretState::Instance().GetSecretFriends();
@@ -1218,6 +1250,19 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                          reinterpret_cast<void**>(&g_orig_shell_notify_icon_w)) == MH_OK) {
         hooks_["notification_balloon_mute"] = {"notification_balloon_mute", 0, true};
         Logger::Instance().Info("Enabled shell32!Shell_NotifyIconW balloon & tray-blink mute hook.");
+    }
+    if (MH_CreateHookApi(L"winmm", "PlaySoundW", reinterpret_cast<void*>(&DetourPlaySoundW),
+                         reinterpret_cast<void**>(&g_orig_play_sound_w)) == MH_OK) {
+        hooks_["notification_sound_mute"] = {"notification_sound_mute", 0, true};
+        Logger::Instance().Info("Enabled winmm!PlaySoundW notification sound mute hook.");
+    }
+    if (MH_CreateHookApi(L"winmm", "PlaySoundA", reinterpret_cast<void*>(&DetourPlaySoundA),
+                         reinterpret_cast<void**>(&g_orig_play_sound_a)) == MH_OK) {
+        Logger::Instance().Info("Enabled winmm!PlaySoundA notification sound mute hook.");
+    }
+    if (MH_CreateHookApi(L"user32", "MessageBeep", reinterpret_cast<void*>(&DetourMessageBeep),
+                         reinterpret_cast<void**>(&g_orig_message_beep)) == MH_OK) {
+        Logger::Instance().Info("Enabled user32!MessageBeep notification sound mute hook.");
     }
     MH_EnableHook(MH_ALL_HOOKS);
 

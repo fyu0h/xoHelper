@@ -32,6 +32,7 @@ public:
     HotkeyConfig GetHotkeyConfig() const;
     bool AutoHideOnFocusLoss() const;
     uint32_t AutoHideDelayMs() const;
+    uint32_t IdleHideSeconds() const;
     bool ClearRightPaneOnHide() const;
     bool MuteNotificationsWhenHidden() const;
     bool BlockVoipWhenHidden() const;

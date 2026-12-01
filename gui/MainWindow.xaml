@@ -102,9 +102,13 @@
 
                         <TextBlock Text="防偷窥策略" FontWeight="SemiBold" FontSize="14" Margin="0,4,0,8"/>
                         <CheckBox x:Name="ChkAutoHide" Content="微信失去焦点后自动重新隐藏" IsChecked="True" Margin="0,4"/>
-                        <StackPanel Orientation="Horizontal" Margin="20,4,0,8">
+                        <StackPanel Orientation="Horizontal" Margin="20,4,0,6">
                             <TextBlock Text="失焦延时 (毫秒):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBox x:Name="TxtAutoHideDelay" Width="80" Text="1500" VerticalContentAlignment="Center" Padding="4,2"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
+                            <TextBlock Text="密友对话未激活/无操作超时自动隐藏 (秒，0=关闭):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="TxtIdleHideSeconds" Width="70" Text="30" VerticalContentAlignment="Center" Padding="4,2"/>
                         </StackPanel>
                         <CheckBox x:Name="ChkClearRightPane" Content="隐藏时自动清屏右侧对话窗口" IsChecked="True" Margin="0,4"/>
                         <CheckBox x:Name="ChkMuteNotifications" Content="隐藏状态下屏蔽任务栏/托盘闪烁、气泡弹窗与消息提示音" IsChecked="True" Margin="0,4"/>

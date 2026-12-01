@@ -114,6 +114,11 @@ uint32_t SecretState::AutoHideDelayMs() const {
     return config_.auto_hide_delay_ms;
 }
 
+uint32_t SecretState::IdleHideSeconds() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return config_.idle_hide_seconds;
+}
+
 bool SecretState::ClearRightPaneOnHide() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return config_.clear_right_pane_on_hide;

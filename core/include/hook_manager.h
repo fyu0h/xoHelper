@@ -44,6 +44,7 @@ public:
     size_t GetLastTotalSessions() const;
     size_t GetLastHiddenSessions() const;
     int32_t GetSecretUnreadCount() const;
+    bool IsActiveChatSecret() const;
 
     // Safely searches current in-memory sessions on the next UI callback (timeout_ms).
     std::vector<FoundFriend> FindFriendsByKeyword(const std::string& keyword, uint32_t timeout_ms = 3000);

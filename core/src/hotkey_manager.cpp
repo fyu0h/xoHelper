@@ -4,6 +4,7 @@
 #include <cctype>
 #include <string>
 
+#include "hook_manager.h"
 #include "logger.h"
 #include "secret_state.h"
 
@@ -116,6 +117,7 @@ void HotkeyManager::ThreadMain() {
     register_current();
     UINT_PTR timer = SetTimer(nullptr, kFocusTimerId, kFocusCheckIntervalMs, nullptr);
     ULONGLONG focus_lost_since = 0;
+    ULONGLONG inactive_dialog_since = 0;
 
     while (running_.load()) {
         BOOL ret = GetMessageW(&msg, nullptr, 0, 0);
@@ -125,27 +127,75 @@ void HotkeyManager::ThreadMain() {
         if (msg.message == WM_HOTKEY && msg.wParam == kHotkeyId) {
             bool now_hidden = SecretState::Instance().ToggleHidden();
             focus_lost_since = 0;
+            inactive_dialog_since = 0;
             Logger::Instance().Info(std::string("Global hotkey pressed -> ") +
                                     (now_hidden ? "HIDDEN" : "VISIBLE"));
         } else if (msg.message == kMsgReloadHotkey) {
             register_current();
         } else if (msg.message == WM_TIMER) {
-            if (!SecretState::Instance().IsHidden() &&
-                SecretState::Instance().AutoHideOnFocusLoss()) {
-                if (IsCurrentProcessForeground()) {
-                    focus_lost_since = 0;
-                } else {
-                    ULONGLONG now = GetTickCount64();
-                    if (focus_lost_since == 0) {
-                        focus_lost_since = now;
-                    } else if (now - focus_lost_since >= SecretState::Instance().AutoHideDelayMs()) {
-                        Logger::Instance().Info("WeChat lost focus -> auto-hiding secret friends");
-                        SecretState::Instance().SetHidden(true);
+            if (!SecretState::Instance().IsHidden()) {
+                const ULONGLONG now = GetTickCount64();
+                bool hid_now = false;
+
+                // 1. Focus-loss auto-hide
+                if (SecretState::Instance().AutoHideOnFocusLoss()) {
+                    if (IsCurrentProcessForeground()) {
                         focus_lost_since = 0;
+                    } else {
+                        if (focus_lost_since == 0) {
+                            focus_lost_since = now;
+                        } else if (now - focus_lost_since >= SecretState::Instance().AutoHideDelayMs()) {
+                            Logger::Instance().Info("WeChat lost focus -> auto-hiding secret friends");
+                            SecretState::Instance().SetHidden(true);
+                            focus_lost_since = 0;
+                            inactive_dialog_since = 0;
+                            hid_now = true;
+                        }
                     }
+                } else {
+                    focus_lost_since = 0;
+                }
+
+                // 2. Idle / inactive secret-friend dialog auto-hide
+                const uint32_t idle_sec = SecretState::Instance().IdleHideSeconds();
+                if (!hid_now && idle_sec > 0) {
+                    const ULONGLONG idle_ms = static_cast<ULONGLONG>(idle_sec) * 1000ULL;
+
+                    // 2a. User input idle timeout (even if secret-friend chat stays open in foreground)
+                    LASTINPUTINFO lii{};
+                    lii.cbSize = sizeof(lii);
+                    if (GetLastInputInfo(&lii)) {
+                        const DWORD input_idle_ms = GetTickCount() - lii.dwTime;
+                        if (static_cast<ULONGLONG>(input_idle_ms) >= idle_ms) {
+                            Logger::Instance().Info("User input idle timeout -> auto-hiding secret friends");
+                            SecretState::Instance().SetHidden(true);
+                            focus_lost_since = 0;
+                            inactive_dialog_since = 0;
+                            hid_now = true;
+                        }
+                    }
+
+                    // 2b. Secret-friend dialog not active inside WeChat for idle_sec seconds
+                    if (!hid_now) {
+                        if (HookManager::Instance().IsActiveChatSecret()) {
+                            inactive_dialog_since = 0;
+                        } else {
+                            if (inactive_dialog_since == 0) {
+                                inactive_dialog_since = now;
+                            } else if (now - inactive_dialog_since >= idle_ms) {
+                                Logger::Instance().Info("Secret-friend dialog inactive timeout -> auto-hiding secret friends");
+                                SecretState::Instance().SetHidden(true);
+                                focus_lost_since = 0;
+                                inactive_dialog_since = 0;
+                            }
+                        }
+                    }
+                } else if (!hid_now) {
+                    inactive_dialog_since = 0;
                 }
             } else {
                 focus_lost_since = 0;
+                inactive_dialog_since = 0;
             }
         }
     }

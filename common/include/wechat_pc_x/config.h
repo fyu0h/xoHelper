@@ -21,6 +21,7 @@ struct SettingsConfig {
     HotkeyConfig hotkey;
     bool auto_hide_on_focus_loss = true;
     uint32_t auto_hide_delay_ms = 1500;
+    uint32_t idle_hide_seconds = 30;
     bool clear_right_pane_on_hide = true;
     bool mute_notifications_when_hidden = true;
     bool block_voip_when_hidden = true;
@@ -56,6 +57,9 @@ struct SettingsConfig {
             if (j.contains("auto_hide_delay_ms") && j["auto_hide_delay_ms"].is_number_unsigned()) {
                 cfg.auto_hide_delay_ms = j["auto_hide_delay_ms"].get<uint32_t>();
             }
+            if (j.contains("idle_hide_seconds") && j["idle_hide_seconds"].is_number_unsigned()) {
+                cfg.idle_hide_seconds = j["idle_hide_seconds"].get<uint32_t>();
+            }
             if (j.contains("clear_right_pane_on_hide") && j["clear_right_pane_on_hide"].is_boolean()) {
                 cfg.clear_right_pane_on_hide = j["clear_right_pane_on_hide"].get<bool>();
             }
@@ -89,6 +93,7 @@ struct SettingsConfig {
         };
         j["auto_hide_on_focus_loss"] = auto_hide_on_focus_loss;
         j["auto_hide_delay_ms"] = auto_hide_delay_ms;
+        j["idle_hide_seconds"] = idle_hide_seconds;
         j["clear_right_pane_on_hide"] = clear_right_pane_on_hide;
         j["mute_notifications_when_hidden"] = mute_notifications_when_hidden;
         j["block_voip_when_hidden"] = block_voip_when_hidden;

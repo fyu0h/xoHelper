@@ -1328,4 +1328,9 @@ void HookManager::NotifyVisibilityChanged(bool is_hidden) {
     EnumWindows(InvalidateProcessWindowsProc, static_cast<LPARAM>(GetCurrentProcessId()));
 }
 
+bool HookManager::IsActiveChatSecret() const {
+    void* vm = g_chat_master_vm.load(std::memory_order_acquire);
+    return vm ? IsCurrentSelectedChatSecret(vm) : false;
+}
+
 }  // namespace wpx

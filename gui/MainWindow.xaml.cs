@@ -199,7 +199,8 @@ public partial class MainWindow : Window
             {
                 ChkAutoHide.IsChecked = s["auto_hide_on_focus_loss"]?.GetValue<bool>() ?? true;
                 TxtAutoHideDelay.Text = (s["auto_hide_delay_ms"]?.GetValue<int>() ?? 1500).ToString();
-                TxtIdleHideSeconds.Text = (s["idle_hide_seconds"]?.GetValue<int>() ?? 30).ToString();
+                ChkIdleHide.IsChecked = s["idle_hide_enabled"]?.GetValue<bool>() ?? true;
+                TxtIdleHideDelayMs.Text = (s["idle_hide_delay_ms"]?.GetValue<int>() ?? 30000).ToString();
                 ChkClearRightPane.IsChecked = s["clear_right_pane_on_hide"]?.GetValue<bool>() ?? true;
                 ChkMuteNotifications.IsChecked = s["mute_notifications_when_hidden"]?.GetValue<bool>() ?? true;
                 ChkBlockVoip.IsChecked = s["block_voip_when_hidden"]?.GetValue<bool>() ?? true;
@@ -392,7 +393,7 @@ public partial class MainWindow : Window
         if (mods.Count == 0) mods.Add("SHIFT");
 
         if (!uint.TryParse(TxtAutoHideDelay.Text.Trim(), out uint delayMs)) delayMs = 1500;
-        if (!uint.TryParse(TxtIdleHideSeconds.Text.Trim(), out uint idleSec)) idleSec = 30;
+        if (!uint.TryParse(TxtIdleHideDelayMs.Text.Trim(), out uint idleMs)) idleMs = 30000;
         var key = ComboKey.SelectedItem?.ToString() ?? "F";
 
         _localCfg.AutoGuard = ChkAutoGuard.IsChecked == true;
@@ -407,7 +408,8 @@ public partial class MainWindow : Window
             hotkey = new { modifiers = mods, key },
             auto_hide_on_focus_loss = ChkAutoHide.IsChecked == true,
             auto_hide_delay_ms = delayMs,
-            idle_hide_seconds = idleSec,
+            idle_hide_enabled = ChkIdleHide.IsChecked == true,
+            idle_hide_delay_ms = idleMs,
             clear_right_pane_on_hide = ChkClearRightPane.IsChecked == true,
             mute_notifications_when_hidden = ChkMuteNotifications.IsChecked == true,
             block_voip_when_hidden = ChkBlockVoip.IsChecked == true,

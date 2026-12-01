@@ -116,7 +116,8 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                 {"hotkey", {{"modifiers", snap_cfg.hotkey.modifiers}, {"key", snap_cfg.hotkey.key}}},
                 {"auto_hide_on_focus_loss", snap_cfg.auto_hide_on_focus_loss},
                 {"auto_hide_delay_ms", snap_cfg.auto_hide_delay_ms},
-                {"idle_hide_seconds", snap_cfg.idle_hide_seconds},
+                {"idle_hide_enabled", snap_cfg.idle_hide_enabled},
+                {"idle_hide_delay_ms", snap_cfg.idle_hide_delay_ms},
                 {"clear_right_pane_on_hide", snap_cfg.clear_right_pane_on_hide},
                 {"mute_notifications_when_hidden", snap_cfg.mute_notifications_when_hidden},
                 {"block_voip_when_hidden", snap_cfg.block_voip_when_hidden},
@@ -173,8 +174,11 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
             if (req.contains("auto_hide_delay_ms") && req["auto_hide_delay_ms"].is_number_unsigned()) {
                 cfg.auto_hide_delay_ms = req["auto_hide_delay_ms"].get<uint32_t>();
             }
-            if (req.contains("idle_hide_seconds") && req["idle_hide_seconds"].is_number_unsigned()) {
-                cfg.idle_hide_seconds = req["idle_hide_seconds"].get<uint32_t>();
+            if (req.contains("idle_hide_enabled") && req["idle_hide_enabled"].is_boolean()) {
+                cfg.idle_hide_enabled = req["idle_hide_enabled"].get<bool>();
+            }
+            if (req.contains("idle_hide_delay_ms") && req["idle_hide_delay_ms"].is_number_unsigned()) {
+                cfg.idle_hide_delay_ms = req["idle_hide_delay_ms"].get<uint32_t>();
             }
             if (req.contains("clear_right_pane_on_hide") && req["clear_right_pane_on_hide"].is_boolean()) {
                 cfg.clear_right_pane_on_hide = req["clear_right_pane_on_hide"].get<bool>();

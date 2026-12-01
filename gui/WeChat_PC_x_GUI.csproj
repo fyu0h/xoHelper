@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>xoHelper</AssemblyName>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\build\bin\Release\WeChat_PC_x.exe" Condition="Exists('..\build\bin\Release\WeChat_PC_x.exe')">
+      <LogicalName>WeChat_PC_x.exe</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\build\bin\Release\WeChat_PC_x_Core.dll" Condition="Exists('..\build\bin\Release\WeChat_PC_x_Core.dll')">
+      <LogicalName>WeChat_PC_x_Core.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\config\patterns.json" Condition="Exists('..\config\patterns.json')">
+      <LogicalName>patterns.json</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

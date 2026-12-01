@@ -1,0 +1,192 @@
+import json
+import os
+import struct
+import sys
+
+
+class PEFile:
+    def __init__(self, path: str):
+        with open(path, "rb") as f:
+            self.data = f.read()
+        e_lfanew = struct.unpack_from("<I", self.data, 0x3C)[0]
+        assert self.data[e_lfanew : e_lfanew + 4] == b"PE\x00\x00"
+        num_sections = struct.unpack_from("<H", self.data, e_lfanew + 6)[0]
+        opt_size = struct.unpack_from("<H", self.data, e_lfanew + 20)[0]
+        self.image_base = struct.unpack_from("<Q", self.data, e_lfanew + 24 + 24)[0]
+        sec_off = e_lfanew + 24 + opt_size
+        self.sections = []
+        for i in range(num_sections):
+            off = sec_off + i * 40
+            name = self.data[off : off + 8].rstrip(b"\x00").decode("ascii", "ignore")
+            vsize, vaddr, rsize, rptr, _, _, _, _, chars = struct.unpack_from(
+                "<IIIIIIHHI", self.data, off + 8
+            )
+            self.sections.append(
+                {
+                    "name": name,
+                    "vsize": vsize,
+                    "vaddr": vaddr,
+                    "rsize": rsize,
+                    "rptr": rptr,
+                    "chars": chars,
+                }
+            )
+
+    def file_off_to_rva(self, foff: int):
+        for s in self.sections:
+            if s["rptr"] <= foff < s["rptr"] + s["rsize"]:
+                return s["vaddr"] + (foff - s["rptr"])
+        return None
+
+    def rva_to_file_off(self, rva: int):
+        for s in self.sections:
+            if s["vaddr"] <= rva < s["vaddr"] + max(s["vsize"], s["rsize"]):
+                off = rva - s["vaddr"]
+                if off < s["rsize"]:
+                    return s["rptr"] + off
+        return None
+
+    def get_section(self, name: str):
+        for s in self.sections:
+            if s["name"] == name:
+                return s
+        return None
+
+    def find_pdata_func(self, rva: int):
+        pdata = self.get_section(".pdata")
+        start = pdata["rptr"]
+        count = pdata["rsize"] // 12
+        lo, hi = 0, count - 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            b, e, _ = struct.unpack_from("<III", self.data, start + mid * 12)
+            if rva < b:
+                hi = mid - 1
+            elif rva >= e:
+                lo = mid + 1
+            else:
+                return b, e
+        return None
+
+    def find_rip_xrefs(self, target_rva: int, text_sec: dict):
+        xrefs = []
+        start = text_sec["rptr"]
+        end = start + text_sec["rsize"]
+        base_vaddr = text_sec["vaddr"]
+        data = self.data
+
+        for prefix in (b"\x48\x8d", b"\x4c\x8d"):
+            pos = start
+            while True:
+                idx = data.find(prefix, pos, end - 7)
+                if idx == -1:
+                    break
+                modrm = data[idx + 2]
+                if (modrm & 0xC7) == 0x05:
+                    disp = struct.unpack_from("<i", data, idx + 3)[0]
+                    next_rva = base_vaddr + (idx - start) + 7
+                    if next_rva + disp == target_rva:
+                        xrefs.append(base_vaddr + (idx - start))
+                pos = idx + 1
+        return xrefs
+
+    def read_bytes_at_rva(self, rva: int, length: int) -> bytes:
+        foff = self.rva_to_file_off(rva)
+        if foff is None:
+            return b""
+        return self.data[foff : foff + length]
+
+    def scan_pattern(self, ida_pattern: str):
+        toks = ida_pattern.split()
+        pb = [0 if t in ("?", "??") else int(t, 16) for t in toks]
+        pm = [t not in ("?", "??") for t in toks]
+        # Find longest contiguous exact byte run as anchor
+        best_start, best_len = 0, 0
+        cur_start, cur_len = 0, 0
+        for i, exact in enumerate(pm):
+            if exact:
+                if cur_len == 0:
+                    cur_start = i
+                cur_len += 1
+                if cur_len > best_len:
+                    best_start, best_len = cur_start, cur_len
+            else:
+                cur_len = 0
+        anchor = bytes(pb[best_start : best_start + best_len])
+        text = self.get_section(".text")
+        sec = self.data[text["rptr"] : text["rptr"] + text["rsize"]]
+        hits = []
+        pos = 0
+        while True:
+            idx = sec.find(anchor, pos)
+            if idx == -1:
+                break
+            base_idx = idx - best_start
+            if base_idx >= 0 and base_idx + len(pb) <= len(sec):
+                if all((not pm[j]) or sec[base_idx + j] == pb[j] for j in range(len(pb))):
+                    hits.append(text["vaddr"] + base_idx)
+            pos = idx + 1
+        return hits
+
+
+def check_patterns(dll_path: str, patterns_json: str) -> int:
+    pe = PEFile(dll_path)
+    with open(patterns_json, "r", encoding="utf-8") as f:
+        db = json.load(f)
+    versions = db["apps"]["Weixin"]["versions"]
+    all_ok = True
+    print(f"Auditing {patterns_json} against {dll_path}\n")
+    for prof in versions:
+        print(f"=== Profile {prof['version']} ({prof['start_version']} .. {prof['end_version']}) ===")
+        for name, entry in prof["hooks"].items():
+            if not entry.get("enabled") or not entry.get("pattern"):
+                print(f"  [SKIP] {name}")
+                continue
+            hits = pe.scan_pattern(entry["pattern"])
+            offset = entry.get("offset", 0)
+            if len(hits) == 1:
+                print(f"  [PASS] {name:28s} -> RVA 0x{hits[0] + offset:X}")
+            else:
+                all_ok = False
+                print(f"  [FAIL] {name:28s} -> {len(hits)} matches: {[hex(h + offset) for h in hits[:5]]}")
+    return 0 if all_ok else 1
+
+
+def main():
+    dll_path = r"C:\Program Files\Tencent\Weixin\4.2.0.13\Weixin.dll"
+    if len(sys.argv) >= 2 and sys.argv[1] == "--check-patterns":
+        pat_path = sys.argv[2] if len(sys.argv) >= 3 else r"e:\CODE\WeChat_PC_x\config\patterns.json"
+        if len(sys.argv) >= 4:
+            dll_path = sys.argv[3]
+        sys.exit(check_patterns(dll_path, pat_path))
+
+    pe = PEFile(dll_path)
+    text_sec = pe.get_section(".text")
+    targets = [arg.encode("utf-8") for arg in sys.argv[1:]] if len(sys.argv) > 1 else [
+        b"BuildMessageSessionList return session size:",
+        b"GetMessageSessionList ret size:",
+        b"mmui::ChatMasterViewModel",
+    ]
+    for t in targets:
+        pos = 0
+        print(f"=== {t.decode('utf-8', 'ignore')} ===")
+        while True:
+            idx = pe.data.find(t, pos)
+            if idx == -1:
+                break
+            s = idx
+            while s > 0 and pe.data[s - 1] != 0:
+                s -= 1
+            e = pe.data.find(b"\x00", idx)
+            rva = pe.file_off_to_rva(s)
+            xrefs = pe.find_rip_xrefs(rva, text_sec) if rva else []
+            print(f"  str=\"{pe.data[s:e].decode('ascii', 'ignore')[:90]}\" RVA=0x{rva:X} xrefs={len(xrefs)}")
+            for xr in xrefs[:5]:
+                fn = pe.find_pdata_func(xr)
+                if fn:
+                    print(f"    xref=0x{xr:X} func=0x{fn[0]:X}..0x{fn[1]:X} (size={fn[1]-fn[0]})")
+            pos = idx + 1
+
+
+if __name__ == "__main__":
+    main()

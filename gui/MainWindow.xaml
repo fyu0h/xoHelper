@@ -1,0 +1,135 @@
+<Window x:Class="WeChat_PC_x_GUI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Audio Helper Utility"
+        Height="620" Width="780"
+        MinHeight="540" MinWidth="700"
+        WindowStartupLocation="CenterScreen"
+        Background="#F5F7FA"
+        Closing="Window_Closing">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Status Header -->
+        <Border Grid.Row="0" Background="White" CornerRadius="8" Padding="14" Margin="0,0,0,12" BorderBrush="#E2E8F0" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="StatusTitle" Text="未连接目标进程" FontSize="15" FontWeight="SemiBold" Foreground="#1E293B"/>
+                    </StackPanel>
+                    <TextBlock x:Name="StatusDetail" Text="点击右侧“注入引擎”开始运行" FontSize="12" Foreground="#64748B" Margin="18,4,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnInject" Content="注入引擎" Padding="12,6" Margin="0,0,6,0" Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnInject_Click"/>
+                    <Button x:Name="BtnToggle" Content="切换显隐" Padding="12,6" Margin="0,0,6,0" Background="#2563EB" Foreground="White" BorderThickness="0" Click="BtnToggle_Click"/>
+                    <Button x:Name="BtnMulti" Content="微信多开" Padding="12,6" Margin="0,0,6,0" Background="#475569" Foreground="White" BorderThickness="0" Click="BtnMulti_Click"/>
+                    <Button x:Name="BtnUnload" Content="安全卸载" Padding="12,6" Background="#EF4444" Foreground="White" BorderThickness="0" Click="BtnUnload_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Tabs -->
+        <TabControl Grid.Row="1" Background="White" BorderBrush="#E2E8F0">
+            <!-- Tab 1: Secret Friends Picker -->
+            <TabItem Header="  名单管理  ">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SearchBox" Grid.Column="0" Height="30" VerticalContentAlignment="Center" Padding="8,0"
+                                 TextChanged="SearchBox_TextChanged" ToolTip="按备注名或 wxid 过滤列表"/>
+                        <Button Grid.Column="1" Content="刷新会话列表" Padding="12,5" Margin="8,0,0,0" Click="BtnRefreshSessions_Click"/>
+                        <Button Grid.Column="2" Content="保存名单" Padding="12,5" Margin="8,0,0,0" Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnSaveFriends_Click"/>
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <CheckBox x:Name="ChkPrivateOnly" Content="仅显示私聊（隐藏群聊，已勾选条目自动置顶）" IsChecked="True"
+                                  Checked="ChkPrivateOnly_Changed" Unchecked="ChkPrivateOnly_Changed" Foreground="#475569"/>
+                    </StackPanel>
+
+                    <ListView x:Name="SessionListView" Grid.Row="2" BorderBrush="#E2E8F0">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsSecret, Mode=TwoWay}" Margin="2,3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="#0F172A" Width="230" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Wxid}" Foreground="#64748B" FontFamily="Consolas"/>
+                                    </StackPanel>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="手动添加 wxid/备注:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#475569"/>
+                        <TextBox x:Name="ManualAddBox" Width="240" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                        <Button Content="添加" Padding="14,4" Margin="8,0,0,0" Click="BtnManualAdd_Click"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: Settings -->
+            <TabItem Header="  隐私与增强设置  ">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16">
+                        <TextBlock Text="全局显隐快捷键" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <CheckBox x:Name="ChkCtrl" Content="Ctrl" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <CheckBox x:Name="ChkAlt" Content="Alt" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <CheckBox x:Name="ChkShift" Content="Shift" IsChecked="True" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="按键:" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                            <ComboBox x:Name="ComboKey" Width="80"/>
+                        </StackPanel>
+
+                        <TextBlock Text="防偷窥策略" FontWeight="SemiBold" FontSize="14" Margin="0,4,0,8"/>
+                        <CheckBox x:Name="ChkAutoHide" Content="微信失去焦点后自动重新隐藏" IsChecked="True" Margin="0,4"/>
+                        <StackPanel Orientation="Horizontal" Margin="20,4,0,8">
+                            <TextBlock Text="失焦延时 (毫秒):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="TxtAutoHideDelay" Width="80" Text="1500" VerticalContentAlignment="Center" Padding="4,2"/>
+                        </StackPanel>
+                        <CheckBox x:Name="ChkClearRightPane" Content="隐藏时自动清屏右侧对话窗口" IsChecked="True" Margin="0,4"/>
+                        <CheckBox x:Name="ChkMuteNotifications" Content="隐藏状态下屏蔽任务栏闪烁与托盘气泡提醒" IsChecked="True" Margin="0,4"/>
+
+                        <TextBlock Text="增强与守护" FontWeight="SemiBold" FontSize="14" Margin="0,12,0,8"/>
+                        <CheckBox x:Name="ChkAntiRevoke" Content="启用纯内存消息防撤回（不改动磁盘 Weixin.dll）" IsChecked="True" Margin="0,4"/>
+                        <CheckBox x:Name="ChkAutoGuard" Content="后台无感守护（检测到微信重启时自动注入）" IsChecked="True" Margin="0,4"/>
+                        <CheckBox x:Name="ChkAutoStart" Content="开机自启（以静默托盘模式启动，托盘伪装名：Windows Audio Helper）" Margin="0,4"/>
+
+                        <TextBlock Text="面板密码锁（防止他人从托盘打开面板）" FontWeight="SemiBold" FontSize="14" Margin="0,12,0,8"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <PasswordBox x:Name="PwdNewBox" Width="180" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                            <Button Content="设置/修改密码" Padding="10,4" Margin="8,0,0,0" Click="BtnSetPassword_Click"/>
+                            <Button Content="清除密码" Padding="10,4" Margin="8,0,0,0" Click="BtnClearPassword_Click"/>
+                            <TextBlock x:Name="TxtPwdStatus" Text="未设置密码" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#64748B"/>
+                        </StackPanel>
+
+                        <Button Content="应用并保存全部设置" Width="160" HorizontalAlignment="Left" Padding="12,7" Margin="0,4,0,0"
+                                Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnSaveSettings_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <!-- Footer -->
+        <TextBlock x:Name="FooterLog" Grid.Row="2" Text="就绪（关闭窗口将最小化到系统托盘，伪装为 Windows Audio Helper）" Foreground="#64748B" FontSize="12" Margin="2,8,0,0"/>
+    </Grid>
+</Window>

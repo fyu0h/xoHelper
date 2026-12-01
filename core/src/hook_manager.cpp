@@ -57,6 +57,7 @@ using SetCurrentChatFn = void(__fastcall*)(void* chat_master_vm, void* sp1, void
 using SearchSectionVisibleCountFn = int(__fastcall*)(void* section);
 using SearchSectionGetItemAtFn = void*(__fastcall*)(void* section, void* out_sp, int index);
 using FlashWindowExFn = BOOL(WINAPI*)(PFLASHWINFO pfwi);
+using FlashWindowFn = BOOL(WINAPI*)(HWND hWnd, BOOL bInvert);
 using ShellNotifyIconWFn = BOOL(WINAPI*)(DWORD dwMessage, PNOTIFYICONDATAW lpData);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 
@@ -68,7 +69,9 @@ SetCurrentChatFn g_set_current_chat = nullptr;
 SearchSectionVisibleCountFn g_orig_search_visible_count = nullptr;
 SearchSectionGetItemAtFn g_orig_search_get_item_at = nullptr;
 FlashWindowExFn g_orig_flash_window_ex = nullptr;
+FlashWindowFn g_orig_flash_window = nullptr;
 ShellNotifyIconWFn g_orig_shell_notify_icon_w = nullptr;
+std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 VoipShowCallFn g_orig_voip_show_call = nullptr;
 std::atomic<int32_t> g_secret_voip_missed{0};
 
@@ -622,23 +625,80 @@ RawSessionVector* __fastcall DetourGetSessionVectorByKey(void* chat_master_vm, c
     return FilterSessionVector(g_orig_get_session_vector_by_key(chat_master_vm, key));
 }
 
+bool IsBlankOrEmptyIcon(HICON hIcon) {
+    if (!hIcon) return true;
+    ICONINFO ii{};
+    if (!GetIconInfo(hIcon, &ii)) return false;
+    bool is_blank = false;
+    if (ii.hbmColor) {
+        BITMAP bm{};
+        if (GetObjectW(ii.hbmColor, sizeof(bm), &bm) == sizeof(bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
+            const LONG byte_count = bm.bmWidthBytes * bm.bmHeight;
+            if (byte_count > 0 && byte_count <= 262144) {
+                std::vector<uint8_t> pixels(static_cast<size_t>(byte_count));
+                if (GetBitmapBits(ii.hbmColor, byte_count, pixels.data()) == byte_count) {
+                    is_blank = true;
+                    for (uint8_t b : pixels) {
+                        if (b != 0) {
+                            is_blank = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    return is_blank;
+}
+
 BOOL WINAPI DetourFlashWindowEx(PFLASHWINFO pfwi) {
     if (SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteNotificationsWhenHidden() &&
-        pfwi && (pfwi->dwFlags & (FLASHW_TRAY | FLASHW_ALL | FLASHW_CAPTION))) {
-        return TRUE;  // Suppress taskbar flashing while hidden.
+        pfwi && pfwi->dwFlags != FLASHW_STOP) {
+        return TRUE;  // Suppress taskbar button flashing while hidden.
     }
     return g_orig_flash_window_ex ? g_orig_flash_window_ex(pfwi) : TRUE;
+}
+
+BOOL WINAPI DetourFlashWindow(HWND hWnd, BOOL bInvert) {
+    if (SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteNotificationsWhenHidden() &&
+        bInvert) {
+        return TRUE;  // Suppress legacy FlashWindow taskbar flashing while hidden.
+    }
+    return g_orig_flash_window ? g_orig_flash_window(hWnd, bInvert) : TRUE;
 }
 
 BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
     if (SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteNotificationsWhenHidden() &&
-        dwMessage == NIM_MODIFY && lpData && (lpData->uFlags & NIF_INFO)) {
-        // Strip balloon notification popup while keeping normal tray icon updates intact.
+        dwMessage == NIM_MODIFY && lpData) {
         NOTIFYICONDATAW copy = *lpData;
-        copy.uFlags &= ~NIF_INFO;
-        return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, &copy) : TRUE;
+        bool modified = false;
+
+        if (copy.uFlags & NIF_INFO) {
+            copy.uFlags &= ~NIF_INFO;
+            modified = true;
+        }
+        if (copy.uFlags & NIF_ICON) {
+            const ULONGLONG now = GetTickCount64();
+            const ULONGLONG prev = g_last_tray_icon_ms.exchange(now, std::memory_order_acq_rel);
+            const bool rapid_toggle = (prev != 0 && (now - prev) < 2500);
+            if (IsBlankOrEmptyIcon(copy.hIcon) || rapid_toggle) {
+                // Block tray icon blinking (both transparent blink-off frames and rapid avatar swaps).
+                copy.uFlags &= ~NIF_ICON;
+                modified = true;
+            }
+        }
+
+        if (modified) {
+            if (copy.uFlags == 0) {
+                return TRUE;
+            }
+            return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, &copy) : TRUE;
+        }
     }
     return g_orig_shell_notify_icon_w ? g_orig_shell_notify_icon_w(dwMessage, lpData) : TRUE;
 }
@@ -1144,16 +1204,20 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
         break;
     }
 
-    // Hook user32!FlashWindowEx and shell32!Shell_NotifyIconW for notification mute when hidden.
+    // Hook user32!FlashWindowEx, user32!FlashWindow, and shell32!Shell_NotifyIconW for notification mute when hidden.
     if (MH_CreateHookApi(L"user32", "FlashWindowEx", reinterpret_cast<void*>(&DetourFlashWindowEx),
                          reinterpret_cast<void**>(&g_orig_flash_window_ex)) == MH_OK) {
         hooks_["notification_flash_mute"] = {"notification_flash_mute", 0, true};
         Logger::Instance().Info("Enabled user32!FlashWindowEx notification mute hook.");
     }
+    if (MH_CreateHookApi(L"user32", "FlashWindow", reinterpret_cast<void*>(&DetourFlashWindow),
+                         reinterpret_cast<void**>(&g_orig_flash_window)) == MH_OK) {
+        Logger::Instance().Info("Enabled user32!FlashWindow notification mute hook.");
+    }
     if (MH_CreateHookApi(L"shell32", "Shell_NotifyIconW", reinterpret_cast<void*>(&DetourShellNotifyIconW),
                          reinterpret_cast<void**>(&g_orig_shell_notify_icon_w)) == MH_OK) {
         hooks_["notification_balloon_mute"] = {"notification_balloon_mute", 0, true};
-        Logger::Instance().Info("Enabled shell32!Shell_NotifyIconW balloon mute hook.");
+        Logger::Instance().Info("Enabled shell32!Shell_NotifyIconW balloon & tray-blink mute hook.");
     }
     MH_EnableHook(MH_ALL_HOOKS);
 

@@ -35,8 +35,10 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionItemModel> _filteredSessions = new();
     private readonly DispatcherTimer _pollTimer = new();
     private readonly GuiLocalConfig _localCfg;
+    private readonly CovertIndicatorWindow _covertDot = new();
     private WinForms.NotifyIcon? _trayIcon;
     private bool _reallyExiting;
+    private bool _dotPreviewActive;
 
     public MainWindow()
     {
@@ -51,6 +53,7 @@ public partial class MainWindow : Window
 
         ChkAutoGuard.IsChecked = _localCfg.AutoGuard;
         ChkPrivateOnly.IsChecked = _localCfg.PrivateOnly;
+        ChkCovertDot.IsChecked = _localCfg.CovertCornerDot;
         ChkAutoStart.IsChecked = GuiLocalConfig.IsAutoStartEnabled();
         UpdatePasswordStatusLabel();
 
@@ -141,6 +144,7 @@ public partial class MainWindow : Window
         {
             await IpcBridge.SendPipeCommandAsync(new { cmd = "unload" });
             _reallyExiting = true;
+            _covertDot.Close();
             _trayIcon.Visible = false;
             System.Windows.Application.Current.Shutdown();
         });
@@ -176,6 +180,12 @@ public partial class MainWindow : Window
             string ver = resp["weixin_version"]?.GetValue<string>() ?? "";
             int total = resp["stats"]?["last_total_sessions"]?.GetValue<int>() ?? 0;
             int hiddenCnt = resp["stats"]?["last_hidden_sessions"]?.GetValue<int>() ?? 0;
+            int secretUnread = resp["stats"]?["secret_unread_count"]?.GetValue<int>() ?? 0;
+
+            if (!_dotPreviewActive)
+            {
+                _covertDot.SetDotVisible(_localCfg.CovertCornerDot && hidden && secretUnread > 0);
+            }
 
             StatusDot.Fill = new SolidColorBrush(hidden
                 ? System.Windows.Media.Color.FromRgb(7, 193, 96)
@@ -183,7 +193,7 @@ public partial class MainWindow : Window
             StatusTitle.Text = hidden
                 ? $"保护中（已隐藏） - WeChat {ver} (PID {pid})"
                 : $"当前可见 - WeChat {ver} (PID {pid})";
-            StatusDetail.Text = $"会话 {total} | 已藏 {hiddenCnt} | 搜索过滤 / 右侧清屏 / 气泡静默 / 防撤回 已启用";
+            StatusDetail.Text = $"会话 {total} | 已藏 {hiddenCnt} | 隐藏未读 {secretUnread} | 左上角暗记 / 搜索过滤 / 右侧清屏 / 防撤回";
 
             if (syncSettingsUi && resp["settings"] is JsonObject s)
             {
@@ -206,6 +216,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            if (!_dotPreviewActive) _covertDot.SetDotVisible(false);
             StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
             StatusTitle.Text = "未连接目标进程";
             StatusDetail.Text = "点击“注入引擎”连接到当前运行的 WeChat 4.2.0.13";
@@ -359,6 +370,17 @@ public partial class MainWindow : Window
         FooterLog.Text = "已清除面板密码。";
     }
 
+    private async void BtnPreviewDot_Click(object sender, RoutedEventArgs e)
+    {
+        _dotPreviewActive = true;
+        _covertDot.SetDotVisible(true);
+        FooterLog.Text = "正在屏幕最左上角显示 5px 暗记预览（3 秒后自动消失）...";
+        await Task.Delay(3000);
+        _dotPreviewActive = false;
+        _covertDot.SetDotVisible(false);
+        await RefreshStatusAsync();
+    }
+
     private async void BtnSaveSettings_Click(object sender, RoutedEventArgs e)
     {
         var mods = new List<string>();
@@ -371,7 +393,9 @@ public partial class MainWindow : Window
         var key = ComboKey.SelectedItem?.ToString() ?? "F";
 
         _localCfg.AutoGuard = ChkAutoGuard.IsChecked == true;
+        _localCfg.CovertCornerDot = ChkCovertDot.IsChecked == true;
         _localCfg.Save();
+        if (!_localCfg.CovertCornerDot) _covertDot.SetDotVisible(false);
         GuiLocalConfig.SetAutoStart(ChkAutoStart.IsChecked == true);
 
         var resp = await IpcBridge.SendPipeCommandAsync(new

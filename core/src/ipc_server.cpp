@@ -129,6 +129,7 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                 {"filter_calls", HookManager::Instance().GetFilterCalls()},
                 {"last_total_sessions", HookManager::Instance().GetLastTotalSessions()},
                 {"last_hidden_sessions", HookManager::Instance().GetLastHiddenSessions()},
+                {"secret_unread_count", HookManager::Instance().GetSecretUnreadCount()},
             };
         } else if (cmd == "toggle") {
             bool hidden = SecretState::Instance().ToggleHidden();

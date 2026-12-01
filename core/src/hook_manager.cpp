@@ -93,6 +93,7 @@ constexpr UINT kMsgTriggerReload = WM_APP + 0x57;
 std::atomic<uint64_t> g_filter_calls{0};
 std::atomic<size_t> g_last_total_sessions{0};
 std::atomic<size_t> g_last_hidden_sessions{0};
+std::atomic<int32_t> g_secret_unread_count{0};
 
 struct ShadowCacheEntry {
     RawSharedPtr* src_first = nullptr;
@@ -100,6 +101,7 @@ struct ShadowCacheEntry {
     uint64_t src_hash = 0;
     uint64_t state_rev = 0;
     std::vector<RawSharedPtr> storage;
+    std::vector<void*> hidden_ptrs;
     RawSessionVector view{nullptr, nullptr, nullptr};
 };
 
@@ -148,6 +150,21 @@ bool TryReadQStringSafe(const void* base, size_t offset, wchar_t* out_buf, size_
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+// Plain SEH helper to read unread_count = *(int32_t*)([item_ptr + 0x50] + 0x60).
+int32_t TryReadUnreadCountSafe(const void* item_ptr) {
+    if (!item_ptr) return 0;
+    __try {
+        void* unread_obj = *reinterpret_cast<void* const*>(
+            reinterpret_cast<const uint8_t*>(item_ptr) + 0x50);
+        if (!unread_obj || reinterpret_cast<uintptr_t>(unread_obj) < 0x10000) return 0;
+        int32_t val = *reinterpret_cast<const int32_t*>(
+            reinterpret_cast<const uint8_t*>(unread_obj) + 0x60);
+        return (val > 0 && val < 100000) ? val : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
     }
 }
 
@@ -322,13 +339,21 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
         entry.src_last == src->last &&
         entry.src_hash == hash &&
         entry.state_rev == rev) {
+        // Fast O(k) refresh of secret friends' unread count (k = hidden secret friends).
+        int32_t unread_sum = 0;
+        for (void* p : entry.hidden_ptrs) {
+            unread_sum += TryReadUnreadCountSafe(p);
+        }
+        g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
         return &entry.view;
     }
 
     entry.storage.clear();
     entry.storage.reserve(count);
+    entry.hidden_ptrs.clear();
 
     size_t hidden_count = 0;
+    int32_t unread_sum = 0;
     char field_buf[256]{};
     char disp_buf[256]{};
     std::vector<std::pair<std::string, std::string>> snapshot;
@@ -375,10 +400,14 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
 
         if (is_secret) {
             ++hidden_count;
+            entry.hidden_ptrs.push_back(it->ptr);
+            unread_sum += TryReadUnreadCountSafe(it->ptr);
             continue;
         }
         entry.storage.push_back(*it);
     }
+
+    g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
 
     // Only update GUI snapshot from the main session list (which has private chats),
     // never let the official-account/service-account sub-list overwrite it.
@@ -810,6 +839,10 @@ size_t HookManager::GetLastTotalSessions() const {
 
 size_t HookManager::GetLastHiddenSessions() const {
     return g_last_hidden_sessions.load(std::memory_order_relaxed);
+}
+
+int32_t HookManager::GetSecretUnreadCount() const {
+    return g_secret_unread_count.load(std::memory_order_relaxed);
 }
 
 std::vector<FoundFriend> HookManager::FindFriendsByKeyword(const std::string& keyword, uint32_t timeout_ms) {

@@ -11,6 +11,7 @@ public class GuiLocalConfig
     public string PasswordHash { get; set; } = "";
     public bool AutoGuard { get; set; } = true;
     public bool PrivateOnly { get; set; } = true;
+    public bool CovertCornerDot { get; set; } = true;
 
     private static string ConfigPath => Path.Combine(RuntimeExtractor.ConfigDir, "gui_settings.json");
 

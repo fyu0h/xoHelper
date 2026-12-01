@@ -63,6 +63,7 @@ using PlaySoundWFn = BOOL(WINAPI*)(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSoun
 using PlaySoundAFn = BOOL(WINAPI*)(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound);
 using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
 using NotifySoundPlayFn = void(__fastcall*)(void* tray_obj);
+using TrayMouseHoveredFn = void(__fastcall*)(void* notify_svc);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 
 GetSessionVectorFn g_orig_get_session_vector = nullptr;
@@ -79,6 +80,7 @@ PlaySoundWFn g_orig_play_sound_w = nullptr;
 PlaySoundAFn g_orig_play_sound_a = nullptr;
 MessageBeepFn g_orig_message_beep = nullptr;
 NotifySoundPlayFn g_orig_notify_sound_play = nullptr;
+TrayMouseHoveredFn g_orig_tray_mouse_hovered = nullptr;
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 VoipShowCallFn g_orig_voip_show_call = nullptr;
 std::atomic<int32_t> g_secret_voip_missed{0};
@@ -721,6 +723,16 @@ void __fastcall DetourNotifySoundPlay(void* tray_obj) {
     }
 }
 
+void __fastcall DetourTrayMouseHovered(void* notify_svc) {
+    if (SecretState::Instance().IsHidden() &&
+        SecretState::Instance().MuteNotificationsWhenHidden()) {
+        return;  // Suppress tray-hover unread preview popup while hidden.
+    }
+    if (g_orig_tray_mouse_hovered) {
+        g_orig_tray_mouse_hovered(notify_svc);
+    }
+}
+
 BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
     if (pszSound != nullptr &&
         SecretState::Instance().IsHidden() &&
@@ -1246,6 +1258,15 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                             Logger::Instance().Info("Enabled notify_sound_play hook successfully.");
                         } else {
                             Logger::Instance().Error("Failed to create/enable notify_sound_play hook.");
+                        }
+                    } else if (name == "tray_mouse_hovered") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourTrayMouseHovered),
+                                          reinterpret_cast<void**>(&g_orig_tray_mouse_hovered)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled tray_mouse_hovered hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable tray_mouse_hovered hook.");
                         }
                     }
                 } else {

@@ -11,3 +11,6 @@ gui/obj/
 
 # Local private user config
 config/gui_settings.json
+
+__pycache__/
+*.pyc

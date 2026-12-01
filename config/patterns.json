@@ -147,6 +147,12 @@
               "offset": -284,
               "enabled": true
             },
+            "notify_new_msg": {
+              "description": "mmui::MessageNotificationUIService::OnNewMessageNotify (RVA 0x1CF9580, per-sender message notification dispatcher)",
+              "pattern": "55 41 57 41 56 56 57 53 48 83 EC 78 48 8D 6C 24 70 48 C7 45 00 FE FF FF FF 48 89 D7 48 89 CE E8 ?? ?? ?? ?? 48 89 C1 E8 ?? ?? ?? ?? 84 C0 0F 85",
+              "offset": 0,
+              "enabled": true
+            },
             "tray_mouse_hovered": {
               "description": "mmui::MessageNotificationUIService::TrayMouseHovered (RVA 0x1CF9BA0, blocks tray hover unread preview popup)",
               "pattern": "55 56 57 53 48 81 EC 98 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 10 01 00 00 FE FF FF FF 48 89 CE B9 02 00 00 00 E8 ?? ?? ?? ?? 85 C0 0F 84 F6 00 00 00 48 8D BD F0 00 00 00 48 89 F9 E8 ?? ?? ?? ?? 48 83 BD 08 01 00 00 10",

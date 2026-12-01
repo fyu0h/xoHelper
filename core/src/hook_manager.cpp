@@ -63,6 +63,7 @@ using PlaySoundWFn = BOOL(WINAPI*)(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSoun
 using PlaySoundAFn = BOOL(WINAPI*)(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound);
 using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
 using NotifySoundPlayFn = void(__fastcall*)(void* tray_obj);
+using NotifyNewMsgFn = void(__fastcall*)(void* notify_svc, void* msg_obj);
 using TrayMouseHoveredFn = void(__fastcall*)(void* notify_svc);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 using VoipTrayShowFn = void(__fastcall*)(void* self, void* arg2, void* arg3, void* arg4);
@@ -82,8 +83,11 @@ PlaySoundWFn g_orig_play_sound_w = nullptr;
 PlaySoundAFn g_orig_play_sound_a = nullptr;
 MessageBeepFn g_orig_message_beep = nullptr;
 NotifySoundPlayFn g_orig_notify_sound_play = nullptr;
+NotifyNewMsgFn g_orig_notify_new_msg = nullptr;
 TrayMouseHoveredFn g_orig_tray_mouse_hovered = nullptr;
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
+std::atomic<bool> g_has_normal_unread{false};
+thread_local bool t_in_secret_notify = false;
 VoipShowCallFn g_orig_voip_show_call = nullptr;
 VoipTrayShowFn g_orig_voip_tray_show = nullptr;
 VoipRingtonePlayFn g_orig_voip_ringtone_play = nullptr;
@@ -411,6 +415,17 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
             unread_sum += TryReadUnreadCountSafe(p);
         }
         g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
+
+        // Check top 30 visible (non-secret) sessions for any normal unread messages.
+        bool normal_unread = false;
+        const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
+        for (size_t i = 0; i < check_n; ++i) {
+            if (TryReadUnreadCountSafe(entry.storage[i].ptr) > 0) {
+                normal_unread = true;
+                break;
+            }
+        }
+        g_has_normal_unread.store(normal_unread, std::memory_order_relaxed);
         return &entry.view;
     }
 
@@ -474,6 +489,15 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     }
 
     g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
+    bool normal_unread = false;
+    const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
+    for (size_t i = 0; i < check_n; ++i) {
+        if (TryReadUnreadCountSafe(entry.storage[i].ptr) > 0) {
+            normal_unread = true;
+            break;
+        }
+    }
+    g_has_normal_unread.store(normal_unread, std::memory_order_relaxed);
 
     // Only update GUI snapshot from the main session list (which has private chats),
     // never let the official-account/service-account sub-list overwrite it.
@@ -668,27 +692,38 @@ bool IsBlankOrEmptyIcon(HICON hIcon) {
     return is_blank;
 }
 
+bool ShouldSuppressVisualNotification() {
+    auto& state = SecretState::Instance();
+    if (!state.IsHidden() || !state.MuteNotificationsWhenHidden() || !state.HasSecretFriends()) {
+        return false;
+    }
+    if (t_in_secret_notify) {
+        return true;
+    }
+    // Only suppress ambient tray/taskbar flashing when there are NO normal unread messages
+    // and there IS a secret unread/missed call (so non-secret friends always flash normally).
+    return !g_has_normal_unread.load(std::memory_order_relaxed) &&
+           (g_secret_unread_count.load(std::memory_order_relaxed) > 0 ||
+            g_secret_voip_missed.load(std::memory_order_relaxed) > 0);
+}
+
 BOOL WINAPI DetourFlashWindowEx(PFLASHWINFO pfwi) {
-    if (SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden() &&
+    if (ShouldSuppressVisualNotification() &&
         pfwi && pfwi->dwFlags != FLASHW_STOP) {
-        return TRUE;  // Suppress taskbar button flashing while hidden.
+        return TRUE;  // Suppress taskbar button flashing only for secret friends.
     }
     return g_orig_flash_window_ex ? g_orig_flash_window_ex(pfwi) : TRUE;
 }
 
 BOOL WINAPI DetourFlashWindow(HWND hWnd, BOOL bInvert) {
-    if (SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden() &&
-        bInvert) {
-        return TRUE;  // Suppress legacy FlashWindow taskbar flashing while hidden.
+    if (ShouldSuppressVisualNotification() && bInvert) {
+        return TRUE;  // Suppress legacy FlashWindow only for secret friends.
     }
     return g_orig_flash_window ? g_orig_flash_window(hWnd, bInvert) : TRUE;
 }
 
 BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
-    if (SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden() &&
+    if (ShouldSuppressVisualNotification() &&
         dwMessage == NIM_MODIFY && lpData) {
         NOTIFYICONDATAW copy = *lpData;
         bool modified = false;
@@ -702,7 +737,7 @@ BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
             const ULONGLONG prev = g_last_tray_icon_ms.exchange(now, std::memory_order_acq_rel);
             const bool rapid_toggle = (prev != 0 && (now - prev) < 2500);
             if (IsBlankOrEmptyIcon(copy.hIcon) || rapid_toggle) {
-                // Block tray icon blinking (both transparent blink-off frames and rapid avatar swaps).
+                // Block tray icon blinking only when unread is from secret friends.
                 copy.uFlags &= ~NIF_ICON;
                 modified = true;
             }
@@ -719,9 +754,10 @@ BOOL WINAPI DetourShellNotifyIconW(DWORD dwMessage, PNOTIFYICONDATAW lpData) {
 }
 
 void __fastcall DetourNotifySoundPlay(void* tray_obj) {
-    if (SecretState::Instance().IsHidden() &&
+    if (t_in_secret_notify &&
+        SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteSoundWhenHidden()) {
-        return;  // Suppress WeChat internal :/multimedia/wav/wechat_notify.wav playback while hidden.
+        return;  // Suppress WeChat internal message sound ONLY for secret friends.
     }
     if (g_orig_notify_sound_play) {
         g_orig_notify_sound_play(tray_obj);
@@ -729,9 +765,8 @@ void __fastcall DetourNotifySoundPlay(void* tray_obj) {
 }
 
 void __fastcall DetourTrayMouseHovered(void* notify_svc) {
-    if (SecretState::Instance().IsHidden() &&
-        SecretState::Instance().MuteNotificationsWhenHidden()) {
-        return;  // Suppress tray-hover unread preview popup while hidden.
+    if (ShouldSuppressVisualNotification()) {
+        return;  // Suppress tray-hover unread preview popup when only secret friends have unread.
     }
     if (g_orig_tray_mouse_hovered) {
         g_orig_tray_mouse_hovered(notify_svc);
@@ -739,16 +774,16 @@ void __fastcall DetourTrayMouseHovered(void* notify_svc) {
 }
 
 BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
-    if (pszSound != nullptr &&
+    if (pszSound != nullptr && t_in_secret_notify &&
         SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteSoundWhenHidden()) {
-        return TRUE;  // Suppress new-message notification sound while hidden.
+        return TRUE;
     }
     return g_orig_play_sound_w ? g_orig_play_sound_w(pszSound, hmod, fdwSound) : TRUE;
 }
 
 BOOL WINAPI DetourPlaySoundA(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound) {
-    if (pszSound != nullptr &&
+    if (pszSound != nullptr && t_in_secret_notify &&
         SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteSoundWhenHidden()) {
         return TRUE;
@@ -757,7 +792,8 @@ BOOL WINAPI DetourPlaySoundA(LPCSTR pszSound, HMODULE hmod, DWORD fdwSound) {
 }
 
 BOOL WINAPI DetourMessageBeep(UINT uType) {
-    if (SecretState::Instance().IsHidden() &&
+    if (t_in_secret_notify &&
+        SecretState::Instance().IsHidden() &&
         SecretState::Instance().MuteSoundWhenHidden()) {
         return TRUE;
     }
@@ -817,6 +853,31 @@ bool DoesVoipContextMatchSecretFriend(const void* voip_ui_service) {
         }
     }
     return false;
+}
+
+void __fastcall DetourNotifyNewMsg(void* notify_svc, void* msg_obj) {
+    auto& state = SecretState::Instance();
+    if (state.IsHidden() && state.HasSecretFriends() &&
+        (state.MuteNotificationsWhenHidden() || state.MuteSoundWhenHidden())) {
+        if (DoesVoipContextMatchSecretFriend(msg_obj)) {
+            if (state.MuteNotificationsWhenHidden() && state.MuteSoundWhenHidden()) {
+                // Both visual and sound mute enabled -> drop secret-friend notification completely
+                // so normal friends' tray/taskbar/sound notifications remain 100% unaffected.
+                Logger::Instance().Info("Suppressed secret-friend message notification (visual + sound).");
+                return;
+            }
+            bool prev = t_in_secret_notify;
+            t_in_secret_notify = true;
+            if (g_orig_notify_new_msg) {
+                g_orig_notify_new_msg(notify_svc, msg_obj);
+            }
+            t_in_secret_notify = prev;
+            return;
+        }
+    }
+    if (g_orig_notify_new_msg) {
+        g_orig_notify_new_msg(notify_svc, msg_obj);
+    }
 }
 
 void __fastcall DetourVoipShowCall(void* voip_ui_service) {
@@ -1328,6 +1389,15 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                             Logger::Instance().Info("Enabled notify_sound_play hook successfully.");
                         } else {
                             Logger::Instance().Error("Failed to create/enable notify_sound_play hook.");
+                        }
+                    } else if (name == "notify_new_msg") {
+                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourNotifyNewMsg),
+                                          reinterpret_cast<void**>(&g_orig_notify_new_msg)) == MH_OK &&
+                            MH_EnableHook(target) == MH_OK) {
+                            rh.active = true;
+                            Logger::Instance().Info("Enabled notify_new_msg hook successfully.");
+                        } else {
+                            Logger::Instance().Error("Failed to create/enable notify_new_msg hook.");
                         }
                     } else if (name == "tray_mouse_hovered") {
                         if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourTrayMouseHovered),

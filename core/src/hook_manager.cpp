@@ -441,10 +441,12 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     return &entry.view;
 }
 
+std::atomic<size_t> g_vm_inner_offset{0xF8};
+
 bool IsCurrentSelectedChatSecret(void* vm) {
     if (!vm) return false;
     void* inner = nullptr;
-    if (!TryReadPtrSafe(vm, 0xF8, &inner)) return false;
+    if (!TryReadPtrSafe(vm, g_vm_inner_offset.load(std::memory_order_acquire), &inner)) return false;
     void* selected_item = nullptr;
     if (!TryReadPtrSafe(inner, 0x58, &selected_item)) return false;
 
@@ -1015,6 +1017,14 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                         }
                     } else if (name == "session_list_by_key_filter") {
                         g_wxid_offset = entry.wxid_offset;
+                        const auto* bytes = reinterpret_cast<const uint8_t*>(target);
+                        if (bytes[22] == 0x48 && bytes[23] == 0x8B && bytes[24] == 0x89) {
+                            uint32_t disp = 0;
+                            std::memcpy(&disp, bytes + 25, sizeof(disp));
+                            if (disp >= 0x80 && disp <= 0x400) {
+                                g_vm_inner_offset.store(disp, std::memory_order_release);
+                            }
+                        }
                         if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourGetSessionVectorByKey),
                                           reinterpret_cast<void**>(&g_orig_get_session_vector_by_key)) == MH_OK &&
                             MH_EnableHook(target) == MH_OK) {

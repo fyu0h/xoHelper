@@ -129,14 +129,41 @@ class PEFile:
         return hits
 
 
+def _parse_ver(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in v.split(".") if x.isdigit())
+
+
+def _find_latest_weixin_dll() -> str:
+    base = r"C:\Program Files\Tencent\Weixin"
+    if os.path.isdir(base):
+        candidates = []
+        for name in os.listdir(base):
+            dll = os.path.join(base, name, "Weixin.dll")
+            if os.path.isfile(dll) and name[0].isdigit():
+                candidates.append((_parse_ver(name), dll))
+        if candidates:
+            candidates.sort(reverse=True)
+            return candidates[0][1]
+    return r"C:\Program Files\Tencent\Weixin\4.2.0.13\Weixin.dll"
+
+
 def check_patterns(dll_path: str, patterns_json: str) -> int:
     pe = PEFile(dll_path)
     with open(patterns_json, "r", encoding="utf-8") as f:
         db = json.load(f)
     versions = db["apps"]["Weixin"]["versions"]
+    dll_ver_dir = os.path.basename(os.path.dirname(dll_path))
+    dll_ver = _parse_ver(dll_ver_dir) if dll_ver_dir and dll_ver_dir[0].isdigit() else None
     all_ok = True
+    matched_any_profile = False
     print(f"Auditing {patterns_json} against {dll_path}\n")
     for prof in versions:
+        sv = _parse_ver(prof["start_version"])
+        ev = _parse_ver(prof["end_version"])
+        if dll_ver is not None and not (sv <= dll_ver <= ev):
+            print(f"=== Profile {prof['version']} ({prof['start_version']} .. {prof['end_version']}) [SKIP: version mismatch] ===")
+            continue
+        matched_any_profile = True
         print(f"=== Profile {prof['version']} ({prof['start_version']} .. {prof['end_version']}) ===")
         for name, entry in prof["hooks"].items():
             if not entry.get("enabled") or not entry.get("pattern"):
@@ -149,11 +176,11 @@ def check_patterns(dll_path: str, patterns_json: str) -> int:
             else:
                 all_ok = False
                 print(f"  [FAIL] {name:28s} -> {len(hits)} matches: {[hex(h + offset) for h in hits[:5]]}")
-    return 0 if all_ok else 1
+    return 0 if (all_ok and matched_any_profile) else 1
 
 
 def main():
-    dll_path = r"C:\Program Files\Tencent\Weixin\4.2.0.13\Weixin.dll"
+    dll_path = _find_latest_weixin_dll()
     if len(sys.argv) >= 2 and sys.argv[1] == "--check-patterns":
         pat_path = sys.argv[2] if len(sys.argv) >= 3 else r"e:\CODE\WeChat_PC_x\config\patterns.json"
         if len(sys.argv) >= 4:

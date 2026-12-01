@@ -73,6 +73,75 @@
               "enabled": true
             }
           }
+        },
+        {
+          "version": "4.2.1.11",
+          "start_version": "4.2.1.0",
+          "end_version": "4.2.9.99",
+          "hooks": {
+            "session_list_filter": {
+              "description": "mmui::ChatMasterViewModel::GetCurrentSessionVector (RVA 0x4758A20)",
+              "pattern": "55 41 56 56 57 53 48 83 EC ?? 48 8D 6C 24 ?? 48 C7 45 ?? FE FF FF FF 48 89 CE 48 8B 79 ?? 0F 57 C0 0F 29 45 ?? 0F 29 45 ?? 48 8B 5F ?? 48 83 7F ?? 10",
+              "offset": 0,
+              "wxid_offset": 352,
+              "enabled": true
+            },
+            "session_list_by_key_filter": {
+              "description": "mmui::ChatMasterViewModel::GetSessionVectorByKey (RVA 0x47586F0, used by ChatSessionList)",
+              "pattern": "48 83 EC 38 49 89 D0 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 30 48 8B 89 ?? ?? 00 00 48 83 C1 18 48 8D 54 24 20 E8 ?? ?? ?? ?? 48 8B 44 24 20",
+              "offset": 0,
+              "wxid_offset": 352,
+              "enabled": true
+            },
+            "session_list_create_cell": {
+              "description": "mmui::ChatSessionListDelegate::createCell (RVA 0x6110480, captures VirtualListView*)",
+              "pattern": "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC E8 0D 00 00 48 8D AC 24 80 00 00 00 48 C7 85 60 0D 00 00 FE FF FF FF 44 89 C6 48 89 D3 48 89 CF",
+              "offset": 0,
+              "enabled": true
+            },
+            "virtual_list_reload": {
+              "description": "VirtualListView::ReloadData(listView, -1, 0) (RVA 0x1CC4740)",
+              "pattern": "56 48 83 EC 30 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 28 44 89 44 24 24 89 D0 F7 D0 44 09 C0 75 17 48 8D 54 24 24 48 89 CE E8",
+              "offset": 0,
+              "enabled": true
+            },
+            "chat_clear_current": {
+              "description": "mmui::ChatMasterViewModel::SetCurrentChat (RVA 0x475F790, clears right chat pane)",
+              "pattern": "55 41 57 41 56 56 57 53 48 81 EC 08 0B 00 00 48 8D AC 24 80 00 00 00 0F 29 BD 70 0A 00 00 0F 29 B5 60 0A 00",
+              "offset": 0,
+              "enabled": true
+            },
+            "search_result_filter": {
+              "description": "SearchSection::GetVisibleCount (RVA 0x61A1A10, filters Most Frequently Used & Search Results)",
+              "pattern": "56 57 53 48 83 EC 20 48 89 CE 48 8B 01 0F B6 59 08 FF 10 84 DB 75 08 8B 4E 0C 39 C8 0F 43 C1 85 C0 0F 95 C1",
+              "offset": 0,
+              "enabled": true
+            },
+            "search_result_get_item": {
+              "description": "SearchSection::GetItemAt (RVA 0x61A2600, remaps filtered indices)",
+              "pattern": "56 57 55 53 48 83 EC 28 44 89 C3 48 89 D6 48 89 CF 45 85 C0 75 20 80 7F 38 01 75 1A 48 8B 47 20 48 85 C0 0F",
+              "offset": 0,
+              "enabled": true
+            },
+            "anti_revoke_1": {
+              "description": "In-memory anti-revoke conditional jump #1 (RVA 0xA81B48: 0F 84 -> 90 E9)",
+              "pattern": "48 8D 8D B0 00 00 00 48 8D 95 78 02 00 00 E8 ?? ?? ?? ?? 90 48 8D 8D 78 02 00 00 E8 ?? ?? ?? ?? 90 84 C0 0F 84 ?? ?? ?? ?? B9",
+              "offset": 35,
+              "enabled": true
+            },
+            "anti_revoke_2": {
+              "description": "In-memory anti-revoke conditional jump #2 (RVA 0x22C8D4F: 0F 84 -> 90 E9)",
+              "pattern": "E8 ?? ?? ?? ?? 90 48 8D 8D 10 02 00 00 E8 ?? ?? ?? ?? 90 84 C0 0F 84 ?? ?? ?? ?? B9",
+              "offset": 21,
+              "enabled": true
+            },
+            "voip_ui_show_call": {
+              "description": "VoipUIService::ShowCallWindow (RVA 0x63F9C60, blocks incoming voice/video call UI for secret friends)",
+              "pattern": "55 41 56 56 57 53 48 81 EC 10 07 00 00 48 8D AC 24 80 00 00 00 48 C7 85 88 06 00 00 FE FF FF FF 48 89 CF 48 8D B1 78 01 00 00 48 89 F1 E8 ?? ?? ?? ?? 48 8D 9F 88 00 00",
+              "offset": 0,
+              "enabled": true
+            }
+          }
         }
       ]
     }

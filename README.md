@@ -1,79 +1,141 @@
-# xoHelper (WeChat_PC_x)
+<h1 align="center">xoHelper</h1>
+
+<p align="center">Windows 微信密友助手 · 按名单切换会话显隐，单独管理通知和存储空间里的聊天统计</p>
+
+<p align="center">
+  <a href="https://github.com/fyu0h/xoHelper/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/fyu0h/xoHelper?style=flat&amp;label=Release&amp;color=335fe4"></a>
+  <a href="https://github.com/fyu0h/xoHelper/releases"><img alt="发布附件累计下载量" src="https://img.shields.io/github/downloads/fyu0h/xoHelper/total?style=flat&amp;label=Downloads&amp;color=0e8572"></a>
+  <a href="#star-趋势"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/fyu0h/xoHelper?style=flat&amp;label=Stars&amp;color=e3a008"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/fyu0h/xoHelper/releases/latest/download/xoHelper.exe"><strong>下载 xoHelper.exe · Windows x64</strong></a>
+  · <a href="https://github.com/fyu0h/xoHelper/releases/latest">更新说明</a>
+  · <a href="#快速开始">快速开始</a>
+  · <a href="#功能自检">功能自检</a>
+  · <a href="https://github.com/fyu0h/xoHelper/issues">反馈问题</a>
+</p>
 
 > [!WARNING]
-> **免责声明与风险提示**
-> 1. 本项目仅用于 Windows 桌面端逆向学习与个人技术研究交流，**严禁用于任何违反法律法规或侵害他人合法权益的用途**。
-> 2. 本项目通过运行时 DLL 注入与内存 Hook 修改微信 PC 客户端界面行为，属于非官方第三方扩展，**存在触发微信安全检测、收到“非官方客户端”警告、限制登录甚至封号的风险**。
-> 3. 使用本项目所产生的一切后果（包括但不限于账号受限、数据异常、程序崩溃等）均由使用者自行承担，作者及贡献者不承担任何直接或间接责任。建议仅在**备用/测试账号**上体验，切勿用于重要主力账号。
+> xoHelper 是非官方扩展，通过 DLL 注入和内存 Hook 改变微信客户端的界面行为。使用时可能遇到客户端崩溃、数据异常、登录限制或封号。建议仅用测试账号体验，避免在主账号上运行。
+>
+> 本项目仅供个人学习研究。请遵守相关法律法规，尊重他人隐私，并自行承担使用风险。
 
-面向微信 PC x64 的桌面隐私工具，提供 4.2.0.13 和 4.2.1.11 版本配置。运行单文件 `xoHelper.exe` 后，可在“功能自检”中查看当前版本的组件加载情况。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/roster-dark.png">
+    <img src="docs/images/roster.png" alt="名单管理面板，显示会话总数、已选密友、已隐藏会话和隐藏未读数" width="780">
+  </picture>
+  <br>
+  <sub>界面预览使用模拟数据。<a href="docs/images/health.png">查看功能自检</a> · <a href="docs/images/storage.png">查看存储空间设置</a></sub>
+</p>
 
----
+## 快速开始
 
-## 核心功能
+1. **下载与升级**　从 [Releases](https://github.com/fyu0h/xoHelper/releases/latest) 下载单文件 `xoHelper.exe`，已包含 .NET 8 运行时。升级前，先右击旧版托盘图标 **Windows Audio Helper**，选择 **停止服务并退出**。原有名单和设置会保留。
+2. **连接微信**　登录 Windows 微信并打开聊天页，运行助手。左下角显示「已连接微信」后，进入 **名单管理**。如果仍在等待同步，保持微信聊天列表可见，再点 **刷新会话**。
+3. **保存名单**　按昵称、备注或微信 ID 搜索，勾选会话，在 **已选密友** 中核对后点 **保存名单**。遇到同名联系人，优先用微信 ID 确认。要选择群聊，先取消勾选 **仅看私聊**。
+4. **切换显隐**　使用默认快捷键 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd>，或使用左侧的 **显示密友 / 隐藏密友**。打开 **功能自检**，查看哪些入口已经记录到过滤动作。
 
-* **会话列表隐藏 + 原生即时刷新**：Hook `mmui::ChatMasterViewModel` 会话访问器，并调用微信原生 `VirtualListView::ReloadData` 原地重载列表与选中态，无闪烁、无双选错位。
-* **右侧聊天窗口联动清屏**：隐藏状态下（按热键或失焦自动隐藏）若右侧正停留在密友对话，自动调用 `SetCurrentChat` 清空右侧面板。
-* **全局搜索与“最常使用”隐藏**：Hook `SearchSection::GetVisibleCount` 与 `GetItemAt`（带缓存与重入保护），隐藏搜索弹窗中的“最常使用”、联系人与聊天记录。
-* **隐藏密友聊天数据统计**。在“隐私设置 → 微信存储空间”中单独控制，默认开启，旧配置也沿用开启状态。开启后，微信 4.2.1.11 在隐藏模式下生成“管理微信聊天数据”的按聊天汇总列表时会排除密友。关闭后会恢复显示，其他隐藏功能和原文件不受影响。保存设置、切换显隐或更新名单后，请退出并重新进入存储空间页面。可在“功能自检 → 聊天数据管理”查看状态。用备注添加的密友需要先在会话列表中匹配到对应账号。
-* **隐藏态提醒静默**：屏蔽密友的任务栏和托盘闪烁、气泡通知及托盘悬停预览。微信 4.2.1.11 的悬停卡片会逐条过滤密友，只剩密友未读时不弹卡片，混合未读时保留普通聊天。若仅能识别悬停入口，隐藏时会屏蔽整张卡片。4.2.0.x 的配置尚未覆盖悬停预览。
-* **纯内存消息防撤回**：在内存中动态开关 `revokemsg` 条件跳转，卸载后字节自动还原。
-* **微信一键多开**：清理单实例互斥量句柄并启动新实例。
-* **桌面端 GUI + 伪装托盘守护**：
-  * 托盘名称伪装为 **`Windows Audio Helper`**（中性图标，无任何微信/密友字样）；
-  * 支持面板解锁密码锁（SHA-256 本地存储）；
-  * 支持可视化勾选私聊好友（自动过滤公众号并置顶已勾选条目）、修改热键、开机静默托盘自启与微信重启自动重连。
+右上角可切换深浅色，左侧 **微信多开** 可启动另一个实例。关闭面板后助手会留在系统托盘。要暂停自动连接，请点 **安全卸载**。要完全退出，请从托盘菜单选择 **停止服务并退出**。
 
----
+## 功能与版本
 
-## 目录结构
+| 功能 | 微信 4.2.1.11 x64 | 微信 4.2.0.13 x64 |
+| --- | --- | --- |
+| 会话列表、全局搜索和右侧清屏 | 已配置 | 已配置 |
+| 托盘悬停预览 | 按会话过滤，保留普通聊天 | 未配置 |
+| 存储空间的聊天数据统计 | 可单独开关 | 未配置 |
+| 提示音、闪烁、气泡与来电 | 可分组开关 | 部分组件缺失 |
+| 防撤回 | 可开关 | 可开关 |
 
-```text
-WeChat_PC_x/
-├── common/      # 共享协议、配置模型与版本工具（C++20）
-├── core/        # WeChat_PC_x_Core.dll（注入微信主进程的核心 Hook 引擎）
-├── launcher/    # WeChat_PC_x.exe（探测、注入、IPC 控制、微信多开）
-├── gui/         # WeChat_PC_x_GUI.exe（.NET 8 WPF 伪装托盘与管理界面）
-├── config/      # patterns.json（版本特征码）与 settings.json（用户配置）
-├── tools/       # analyze_weixin.py（微信升级后特征码体检脚本）
-└── scripts/     # package_release.ps1（一键编译并打包绿色便携版到 dist/）
-```
+表中列出的是仓库提供的[版本配置](config/patterns.json)。微信更新后，请以 **功能自检** 和实际界面为准。会话隐藏只作用于当前电脑，聊天记录和原文件仍保留在设备上。
 
----
+### 隐私设置
 
-## 快速使用
+- **微信存储空间 → 隐藏密友聊天数据统计** 默认开启。隐藏模式下，助手会从「管理微信聊天数据」按会话汇总的列表中过滤密友。更改开关、切换显隐或更新名单后，请退出并重新进入存储空间。这个开关独立于通知静音。
+- **通知与消息** 将托盘预览、闪烁与气泡归为一组。消息静音、来电屏蔽和左上角未读暗记各有独立开关。若托盘预览显示「已降级」，普通聊天的悬停卡片也可能被隐藏。
+- **自动隐藏** 支持微信失去焦点、离开密友对话、电脑空闲三种条件，延迟按毫秒设置。
+- **启动与连接** 可设置开机启动和自动重连。修改选项后，点右上角 **保存设置**。
 
-### 1. 一键构建并打包绿色便携版
+## 功能自检
+
+**已连接** 只表示面板能与核心通信。点击 **重新检查**，可逐项查看 10 项功能的状态。
+
+| 面板显示 | 含义与处理 |
+| --- | --- |
+| 等待会话同步 / 待匹配 | 已保存的 ID 只计入已选名单。打开微信聊天页并刷新，昵称加载后会自动补齐。 |
+| 部分匹配 | 当前过滤的会话数少于名单项数。核对微信账号、同名联系人和待匹配条目。 |
+| 已加载 | 组件已就绪。打开相应页面后，再查看是否有过滤记录。 |
+| 已过滤 | 会话列表显示最近一次读取的结果。搜索、托盘预览和聊天数据管理显示本次连接的累计记录。 |
+| 已关闭 | 对应设置已关闭。需要时可在 **隐私设置** 中开启。 |
+| 已降级 / 未加载 / 待核验 | 查看该行提示，核对微信版本。若刚升级过助手，先退出旧版再重新连接。 |
+
+<details>
+<summary>本地配置、面板密码与问题反馈</summary>
+
+配置目录为 `%LOCALAPPDATA%\WindowsAudioHelper\config`。
+
+- `settings.json` 保存名单、显隐快捷键和核心设置。
+- `gui_settings.json` 保存主题、面板密码摘要和本地偏好。面板密码仅控制打开助手界面，配置文件本身未加密。
+- `patterns.json` 保存随版本分发的适配配置。
+
+[提交问题](https://github.com/fyu0h/xoHelper/issues/new)时，请附上微信版本、自检项目、状态和复现步骤。请遮住截图中的昵称、微信 ID 和聊天内容，避免上传个人配置或原始日志。
+
+</details>
+
+## Star 趋势
+
+<a href="https://www.star-history.com/?repos=fyu0h%2FxoHelper&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=fyu0h/xoHelper&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=fyu0h/xoHelper&amp;type=Date" alt="xoHelper 在 GitHub 上的 Star 数随时间变化" width="800">
+  </picture>
+</a>
+
+[查看交互图表](https://www.star-history.com/?repos=fyu0h%2FxoHelper&type=date) · [查看 GitHub Stargazers](https://github.com/fyu0h/xoHelper/stargazers)
+
+## 开发与测试
+
+<details>
+<summary>从源码构建 Windows x64 单文件版</summary>
+
+在仓库根目录运行以下命令。构建需要 MSVC、Windows SDK、CMake、.NET 8 SDK 和 Python 3。打包脚本会通过本机微信文件核对版本配置。请先检查[脚本](scripts/package_release.ps1)中的 CMake 路径是否符合本机安装位置，并留意脚本会重新创建 `dist\single` 目录。
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1
 ```
-打包完成后运行 `dist\single\xoHelper.exe`。升级前先在旧版助手托盘菜单选择“停止服务并退出”，以便新版加载更新后的核心。
 
-### 2. 使用新版控制面板
+输出为 `dist\single\xoHelper.exe`。原生核心位于 [core](core)，启动器位于 [launcher](launcher)，WPF 面板位于 [gui](gui)，共享配置位于 [common](common)。
 
-1. **名单管理**。登录微信并打开聊天页。首次连接时，面板会尝试刷新会话。若长时间显示“等待会话同步”，请让微信主列表可见，再点“刷新会话”。新版不会把单独保存的 ID 计入会话数。尚未匹配的条目会单独标记，昵称加载后会自动更新。头像使用名称首字。
-2. **保存名单**。可按名称或微信 ID 搜索，勾选后切到“已选密友”核对。多个联系人同名时请用微信 ID 区分。保存前的更改会保留到本次面板关闭退出或更换微信进程。保存成功和实际过滤会分别显示。
-3. **功能自检**。点“重新检查”可重新获取状态。“已加载”表示相应组件已就绪。“已过滤”表示会话列表最近一次读取时过滤了条目，或搜索、托盘预览、聊天数据管理在本次核心运行中记录过过滤动作。计数不代表所有入口都经过实际验证。未加载、降级、部分匹配及旧版核心的信息缺失会单独提示。
-4. **隐私设置**。在这里修改热键、自动隐藏、通知及面板密码等选项。右上角可切换深浅色。侧栏“安全卸载”会暂停本次运行的自动连接，点“连接引擎”即可恢复。
+微信更新后，可用 [analyze_weixin.py](tools/analyze_weixin.py) 核对版本配置。静态检查通过后，仍需验证实际功能。
 
-### 3. 常用命令行（可选）
 ```powershell
-WeChat_PC_x.exe --detect                 # 探测微信 4.x 安装路径与主进程 PID
-WeChat_PC_x.exe --inject                 # 注入核心 DLL
-WeChat_PC_x.exe --status                 # 查看组件、会话统计与当前配置
-WeChat_PC_x.exe --toggle                 # 手动切换显隐
-WeChat_PC_x.exe --friends wxid1,wxid2    # 更新隐藏名单
-WeChat_PC_x.exe --sessions               # 列出当前主会话列表（私聊与群聊）
-WeChat_PC_x.exe --find <关键词>           # 按备注名/微信号反查 wxid
-WeChat_PC_x.exe --multi                  # 微信多开
-WeChat_PC_x.exe --unload                 # 安全无痕卸载
+python .\tools\analyze_weixin.py --check-patterns .\config\patterns.json "C:\Program Files\Tencent\Weixin\<版本号>\Weixin.dll"
 ```
 
----
+</details>
 
-## 离线回归测试
+<details>
+<summary>命令行速查</summary>
 
-在 Windows 上使用 CMake、MSVC 和 .NET 8 SDK。测试使用模拟会话和隔离的临时配置，无需打开微信。
+以下参数用于原生启动器 `WeChat_PC_x.exe`。其中 `--friends` 会替换整份名单。
+
+| 参数 | 用途 |
+| --- | --- |
+| `--detect` / `--status` | 检查客户端和核心状态 |
+| `--inject` / `--unload` | 连接或卸载核心 |
+| `--toggle` | 切换会话显隐 |
+| `--sessions` / `--find <关键词>` | 查看会话或按名称查找微信 ID |
+| `--friends wxid1,wxid2` | 更新密友名单 |
+| `--multi` | 启动另一个微信实例 |
+
+</details>
+
+<details>
+<summary>运行离线测试与生成预览图</summary>
+
+测试使用模拟会话和临时配置，无需启动微信。移除最后一行的 `-- --output build/dashboard-preview` 即可跳过截图导出。
 
 ```powershell
 cmake -S . -B build/checks -DBUILD_TESTING=ON
@@ -85,12 +147,4 @@ dotnet run --project tests/transport/TransportTests.csproj -c Release
 dotnet run --project tests/dashboard/DashboardTests.csproj -c Release -- --output build/dashboard-preview
 ```
 
----
-
-## 微信升级后的适配方式
-
-微信升级到新版本（例如 `4.2.1.x`）后，运行特征码体检脚本：
-```powershell
-python .\tools\analyze_weixin.py --check-patterns .\config\patterns.json "C:\Program Files\Tencent\Weixin\<新版本号>\Weixin.dll"
-```
-全部 `[PASS]` 即可直接复用；若有 `[FAIL]`，只需更新 `config/patterns.json` 对应条目，无需改动主程序架构。
+</details>

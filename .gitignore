@@ -3,6 +3,8 @@ build/
 dist/
 gui/bin/
 gui/obj/
+tests/**/bin/
+tests/**/obj/
 *.log
 *.pdb
 *.user

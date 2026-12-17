@@ -67,3 +67,21 @@ add_custom_command(TARGET WeChat_PC_x POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/config"
         "$<TARGET_FILE_DIR:WeChat_PC_x>/config"
 )
+
+option(BUILD_TESTING "Build local regression tests" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(tray_preview_test tests/tray_preview_test.cpp)
+    target_include_directories(tray_preview_test PRIVATE core/include)
+    add_test(NAME tray_preview COMMAND tray_preview_test)
+    add_executable(disk_usage_filter_test tests/disk_usage_filter_test.cpp)
+    target_include_directories(disk_usage_filter_test PRIVATE core/include)
+    add_test(NAME disk_usage_filter COMMAND disk_usage_filter_test)
+    add_executable(session_snapshot_test tests/session_snapshot_test.cpp)
+    target_include_directories(session_snapshot_test PRIVATE core/include)
+    add_test(NAME session_snapshot COMMAND session_snapshot_test)
+    add_executable(settings_save_test tests/settings_save_test.cpp core/src/secret_state.cpp core/src/logger.cpp)
+    target_include_directories(settings_save_test PRIVATE core/include)
+    target_link_libraries(settings_save_test PRIVATE wechat_pc_x_common)
+    add_test(NAME settings_save COMMAND settings_save_test)
+endif()

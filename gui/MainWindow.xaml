@@ -1,151 +1,399 @@
 <Window x:Class="WeChat_PC_x_GUI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Audio Helper Utility"
-        Height="620" Width="780"
-        MinHeight="540" MinWidth="700"
-        WindowStartupLocation="CenterScreen"
-        Background="#F5F7FA"
-        Closing="Window_Closing">
-    <Grid Margin="14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <!-- Status Header -->
-        <Border Grid.Row="0" Background="White" CornerRadius="8" Padding="14" Margin="0,0,0,12" BorderBrush="#E2E8F0" BorderThickness="1">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBlock x:Name="StatusTitle" Text="未连接目标进程" FontSize="15" FontWeight="SemiBold" Foreground="#1E293B"/>
-                    </StackPanel>
-                    <TextBlock x:Name="StatusDetail" Text="点击右侧“注入引擎”开始运行" FontSize="12" Foreground="#64748B" Margin="18,4,0,0"/>
+        Title="Audio Helper Utility" Width="1040" Height="748" MinWidth="780" MinHeight="540"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" Closing="Window_Closing" StateChanged="Window_StateChanged">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="48" GlassFrameThickness="0" CornerRadius="0" ResizeBorderThickness="6" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/Light.xaml"/>
+                <ResourceDictionary Source="Themes/Controls.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid x:Name="Frame">
+        <Grid.RowDefinitions><RowDefinition Height="50"/><RowDefinition/></Grid.RowDefinitions>
+        <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,0,1">
+            <DockPanel Margin="20,0,6,0">
+                <Border Width="27" Height="27" CornerRadius="8">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#5388FF"/><GradientStop Color="#394CDB" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Path Data="M0 6 V10 M4 2 V14 M8 0 V16 M12 4 V12 M16 6 V10" Stroke="White" StrokeThickness="2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="Audio Helper" VerticalAlignment="Center" Margin="9,0,0,0" FontWeight="SemiBold" FontSize="16"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnTheme" Style="{StaticResource TitleAction}" Tag="&#xE708;" Click="Theme_Click" ToolTip="切换深色模式"/>
+                    <Rectangle Width="1" Height="16" Fill="{DynamicResource Stroke}" Margin="7,0"/>
+                    <Button Style="{StaticResource TitleAction}" Tag="&#xE921;" Click="Minimize_Click" ToolTip="最小化"/>
+                    <Button x:Name="BtnMax" Style="{StaticResource TitleAction}" Tag="&#xE922;" Click="Maximize_Click" ToolTip="最大化"/>
+                    <Button Style="{StaticResource TitleAction}" Tag="&#xE8BB;" Click="Close_Click" ToolTip="最小化到托盘"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnInject" Content="注入引擎" Padding="12,6" Margin="0,0,6,0" Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnInject_Click"/>
-                    <Button x:Name="BtnToggle" Content="切换显隐" Padding="12,6" Margin="0,0,6,0" Background="#2563EB" Foreground="White" BorderThickness="0" Click="BtnToggle_Click"/>
-                    <Button x:Name="BtnMulti" Content="微信多开" Padding="12,6" Margin="0,0,6,0" Background="#475569" Foreground="White" BorderThickness="0" Click="BtnMulti_Click"/>
-                    <Button x:Name="BtnUnload" Content="安全卸载" Padding="12,6" Background="#EF4444" Foreground="White" BorderThickness="0" Click="BtnUnload_Click"/>
-                </StackPanel>
-            </Grid>
+            </DockPanel>
         </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="178"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,1,0">
+                <DockPanel Margin="12,18,12,16">
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <StackPanel Orientation="Horizontal" Margin="10,0,0,4">
+                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource Hint}" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="ConnectionText" Text="正在连接" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ClientInfo" Style="{StaticResource Caption}" Text="等待微信响应" Margin="10,0,0,12" TextWrapping="Wrap"/>
+                        <Button x:Name="BtnInject" Tag="&#xE71B;" Content="连接引擎" Click="BtnInject_Click" ToolTip="连接当前运行的微信"/>
+                        <Button x:Name="BtnUnload" Tag="&#xE7E8;" Content="安全卸载" Click="BtnUnload_Click" ToolTip="卸载当前核心并暂停自动重连" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <RadioButton x:Name="NavList" IsChecked="True" Tag="&#xE716;" Content="名单管理" Style="{StaticResource Nav}" Checked="Navigate"/>
+                        <RadioButton x:Name="NavHealth" Tag="&#xE9D9;" Style="{StaticResource Nav}" Checked="Navigate">
+                            <DockPanel>
+                                <Ellipse x:Name="IssueDot" Width="7" Height="7" Fill="{DynamicResource Warning}" DockPanel.Dock="Right" Visibility="Collapsed"/>
+                                <TextBlock Text="功能自检"/>
+                            </DockPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="NavSettings" Tag="&#xE713;" Content="隐私设置" Style="{StaticResource Nav}" Checked="Navigate"/>
+                        <Rectangle Height="1" Fill="{DynamicResource Line}" Margin="8,18,8,18"/>
+                        <TextBlock Style="{StaticResource Caption}" Text="快捷操作" Margin="13,0,0,6"/>
+                        <Button x:Name="BtnToggle" Tag="&#xE890;" Content="切换显隐" Style="{StaticResource SideAction}" Click="BtnToggle_Click" IsEnabled="False"/>
+                        <Button x:Name="BtnMulti" Tag="&#xE8A7;" Content="微信多开" Style="{StaticResource SideAction}" Click="BtnMulti_Click"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Grid Grid.Column="1" Margin="24,20,24,10">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,18" Height="38">
+                    <StackPanel x:Name="ListActions" DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="BtnRefresh" Content="刷新会话" Tag="&#xE72C;" Click="BtnRefreshSessions_Click" Margin="0,0,10,0"/>
+                        <Button x:Name="BtnSave" Content="保存名单" Tag="&#xE74E;" Style="{StaticResource Primary}" Click="BtnSaveFriends_Click" IsEnabled="False"/>
+                    </StackPanel>
+                    <Button x:Name="BtnCheck" DockPanel.Dock="Right" Content="重新检查" Tag="&#xE72C;" Style="{StaticResource Primary}" Click="BtnCheck_Click" Visibility="Collapsed"/>
+                    <Button x:Name="BtnOptions" DockPanel.Dock="Right" Content="保存设置" Tag="&#xE74E;" Style="{StaticResource Primary}" Click="BtnSaveSettings_Click" Visibility="Collapsed"/>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="PageTitle" FontSize="24" FontWeight="SemiBold" Text="名单管理" VerticalAlignment="Center"/>
+                        <Border x:Name="ModeBadge" Style="{StaticResource Tag}" Margin="12,2,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="ModeIcon" Text="&#xE823;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="ModeText" Text="同步中"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </DockPanel>
 
-        <!-- Tabs -->
-        <TabControl Grid.Row="1" Background="White" BorderBrush="#E2E8F0">
-            <!-- Tab 1: Secret Friends Picker -->
-            <TabItem Header="  名单管理  ">
-                <Grid Margin="12">
+                <Grid x:Name="RosterPage" Grid.Row="1">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/>
                     </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="SearchBox" Grid.Column="0" Height="30" VerticalContentAlignment="Center" Padding="8,0"
-                                 TextChanged="SearchBox_TextChanged" ToolTip="按备注名或 wxid 过滤列表"/>
-                        <Button Grid.Column="1" Content="刷新会话列表" Padding="12,5" Margin="8,0,0,0" Click="BtnRefreshSessions_Click"/>
-                        <Button Grid.Column="2" Content="保存名单" Padding="12,5" Margin="8,0,0,0" Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnSaveFriends_Click"/>
-                    </Grid>
-
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-                        <CheckBox x:Name="ChkPrivateOnly" Content="仅显示私聊（隐藏群聊，已勾选条目自动置顶）" IsChecked="True"
-                                  Checked="ChkPrivateOnly_Changed" Unchecked="ChkPrivateOnly_Changed" Foreground="#475569"/>
-                    </StackPanel>
-
-                    <ListView x:Name="SessionListView" Grid.Row="2" BorderBrush="#E2E8F0">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSecret, Mode=TwoWay}" Margin="2,3">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="#0F172A" Width="230" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Wxid}" Foreground="#64748B" FontFamily="Consolas"/>
+                    <Border Style="{StaticResource Panel}" Padding="0,14" Margin="0,0,0,16">
+                        <UniformGrid Columns="4">
+                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Background="{DynamicResource InfoBg}" CornerRadius="11" Width="38" Height="38">
+                                        <TextBlock Text="&#xE8BD;" Style="{StaticResource Icon}" Foreground="{DynamicResource Info}" FontSize="19"/>
+                                    </Border>
+                                    <StackPanel Margin="10,0,0,0">
+                                        <TextBlock Text="会话总数" Style="{StaticResource Caption}"/>
+                                        <TextBlock x:Name="StatTotal" FontSize="23" FontWeight="SemiBold" Text="—"/>
                                     </StackPanel>
-                                </CheckBox>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,10,0,0">
-                        <TextBlock Text="手动添加 wxid/备注:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#475569"/>
-                        <TextBox x:Name="ManualAddBox" Width="240" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
-                        <Button Content="添加" Padding="14,4" Margin="8,0,0,0" Click="BtnManualAdd_Click"/>
-                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Background="{DynamicResource VioletBg}" CornerRadius="11" Width="38" Height="38">
+                                        <TextBlock Text="&#xE77B;" Style="{StaticResource Icon}" Foreground="{DynamicResource Violet}" FontSize="19"/>
+                                    </Border>
+                                    <StackPanel Margin="10,0,0,0">
+                                        <TextBlock Text="已选密友" Style="{StaticResource Caption}"/>
+                                        <TextBlock x:Name="StatSelected" FontSize="23" FontWeight="SemiBold" Text="—"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Background="{DynamicResource GoodBg}" CornerRadius="11" Width="38" Height="38">
+                                        <TextBlock Text="&#xED1A;" Style="{StaticResource Icon}" Foreground="{DynamicResource Good}" FontSize="19"/>
+                                    </Border>
+                                    <StackPanel Margin="10,0,0,0">
+                                        <TextBlock Text="已隐藏" Style="{StaticResource Caption}"/>
+                                        <TextBlock x:Name="StatHidden" FontSize="23" FontWeight="SemiBold" Text="—"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Background="{DynamicResource TealBg}" CornerRadius="11" Width="38" Height="38">
+                                        <TextBlock Text="&#xE715;" Style="{StaticResource Icon}" Foreground="{DynamicResource Teal}" FontSize="19"/>
+                                    </Border>
+                                    <StackPanel Margin="10,0,0,0">
+                                        <TextBlock Text="隐藏未读" Style="{StaticResource Caption}"/>
+                                        <TextBlock x:Name="StatUnread" FontSize="23" FontWeight="SemiBold" Text="—"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                    </Border>
+                    <Border x:Name="Notice" Grid.Row="1" Background="{DynamicResource InfoBg}" CornerRadius="8" Padding="12,4,6,4" Margin="0,0,0,14">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="查看自检  ›" Foreground="{DynamicResource Info}" Click="GoHealth_Click"/>
+                            <TextBlock Text="&#xE946;" Style="{StaticResource Icon}" Foreground="{DynamicResource Info}" Margin="0,0,9,0"/>
+                            <TextBlock x:Name="NoticeText" VerticalAlignment="Center" TextWrapping="Wrap" Text="正在同步会话…"/>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Row="2" Style="{StaticResource Panel}" Padding="0,0,0,6">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="16,15,16,12">
+                                <Button x:Name="BtnAdd" Content="添加" Tag="&#xE710;" DockPanel.Dock="Right" Margin="12,0,0,0" Click="ToggleAdd_Click"/>
+                                <CheckBox x:Name="ChkPrivateOnly" DockPanel.Dock="Right" Content="仅看私聊" Margin="16,0,0,0"
+                                          Checked="ChkPrivateOnly_Changed" Unchecked="ChkPrivateOnly_Changed" ToolTip="已选群聊仍会显示"/>
+                                <Grid>
+                                    <TextBox x:Name="SearchBox" Tag="搜索昵称、备注或微信 ID" Padding="35,0,30,0"
+                                             TextChanged="SearchBox_TextChanged" AutomationProperties.Name="搜索会话"/>
+                                    <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="15" Margin="12,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
+                                    <Button x:Name="BtnClearSearch" HorizontalAlignment="Right" Style="{StaticResource Flat}" Visibility="Collapsed"
+                                            Tag="&#xE894;" Click="ClearSearch_Click" ToolTip="清空搜索"/>
+                                </Grid>
+                            </DockPanel>
+                            <DockPanel x:Name="AddRow" DockPanel.Dock="Top" Margin="16,0,16,12" Visibility="Collapsed">
+                                <Button DockPanel.Dock="Right" Content="取消" Click="ToggleAdd_Click" Margin="8,0,0,0"/>
+                                <Button DockPanel.Dock="Right" Content="加入名单" Style="{StaticResource Primary}" Click="BtnManualAdd_Click" Margin="8,0,0,0"/>
+                                <TextBox x:Name="ManualAddBox" Tag="输入微信 ID 或完整备注" KeyDown="ManualAdd_KeyDown" MaxLength="250"/>
+                            </DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="16,0,16,12">
+                                <TextBlock x:Name="ListCount" Style="{StaticResource Caption}" DockPanel.Dock="Right" Text="等待会话同步"/>
+                                <Border CornerRadius="7" Background="{DynamicResource MutedBg}" Padding="3" HorizontalAlignment="Left">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource Segment}" IsChecked="True" x:Name="FilterAll" Content="全部会话" Checked="Filter_Changed"/>
+                                        <RadioButton Style="{StaticResource Segment}" x:Name="FilterSelected" Content="已选密友" Checked="Filter_Changed"/>
+                                    </StackPanel>
+                                </Border>
+                            </DockPanel>
+                            <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,1" Background="{DynamicResource Input}" Padding="0,8">
+                                <Grid Margin="52,0,32,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition/><ColumnDefinition Width="68"/></Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Caption}" Text="联系人"/>
+                                    <TextBlock Style="{StaticResource Caption}" Text="微信 ID" Grid.Column="1"/>
+                                    <TextBlock Style="{StaticResource Caption}" Text="类型" HorizontalAlignment="Right" Margin="0,0,9,0" Grid.Column="2"/>
+                                </Grid>
+                            </Border>
+                            <Grid>
+                                <ListBox x:Name="SessionListView" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Focusable" Value="False"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsSecret,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
+                                                      Margin="26,0,20,0" Height="55" AutomationProperties.Name="{Binding Caption}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition/><ColumnDefinition Width="68"/></Grid.ColumnDefinitions>
+                                                    <DockPanel Margin="0,0,12,0">
+                                                        <Border Width="33" Height="33" CornerRadius="10" Margin="0,0,11,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{DynamicResource InfoBg}"/>
+                                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource Info}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding ColorIndex}" Value="1">
+                                                                            <Setter Property="Background" Value="{DynamicResource VioletBg}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Violet}"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding ColorIndex}" Value="2">
+                                                                            <Setter Property="Background" Value="{DynamicResource GoodBg}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Good}"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding ColorIndex}" Value="3">
+                                                                            <Setter Property="Background" Value="{DynamicResource WarningBg}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Warning}"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding ColorIndex}" Value="4">
+                                                                            <Setter Property="Background" Value="{DynamicResource TealBg}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Teal}"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock FontWeight="SemiBold" Text="{Binding Avatar}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Caption}" FontSize="14" FontWeight="Medium"/>
+                                                    </DockPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Wxid}" ToolTip="{Binding Wxid}" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
+                                                    <Border Grid.Column="2" HorizontalAlignment="Right">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border" BasedOn="{StaticResource Tag}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsGroup}" Value="True"><Setter Property="Tag" Value="Info"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding Placeholder}" Value="True"><Setter Property="Tag" Value="Warning"/></DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="{Binding Kind}"/>
+                                                    </Border>
+                                                </Grid>
+                                            </CheckBox>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock Text="&#xE8BD;" Style="{StaticResource Icon}" Foreground="{DynamicResource Hint}" FontSize="28"/>
+                                    <TextBlock x:Name="EmptyText" Text="等待会话同步" Style="{StaticResource Caption}" Margin="0,10,0,0" TextAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
                 </Grid>
-            </TabItem>
-
-            <!-- Tab 2: Settings -->
-            <TabItem Header="  隐私与增强设置  ">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="16">
-                        <TextBlock Text="全局显隐快捷键" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                            <CheckBox x:Name="ChkCtrl" Content="Ctrl" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="ChkAlt" Content="Alt" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="ChkShift" Content="Shift" IsChecked="True" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="按键:" VerticalAlignment="Center" Margin="6,0,6,0"/>
-                            <ComboBox x:Name="ComboKey" Width="80"/>
-                        </StackPanel>
-
-                        <TextBlock Text="防偷窥策略" FontWeight="SemiBold" FontSize="14" Margin="0,4,0,8"/>
-                        <CheckBox x:Name="ChkAutoHide" Content="微信失去焦点后自动重新隐藏" IsChecked="True" Margin="0,4"/>
-                        <StackPanel Orientation="Horizontal" Margin="20,4,0,6">
-                            <TextBlock Text="失焦延时 (毫秒，0=不等待):" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBox x:Name="TxtAutoHideDelay" Width="80" Text="1500" VerticalContentAlignment="Center" Padding="4,2"/>
-                        </StackPanel>
-                        <CheckBox x:Name="ChkDialogLeaveHide" Content="切离密友对话框后自动隐藏" IsChecked="True" Margin="0,4"/>
-                        <StackPanel Orientation="Horizontal" Margin="20,4,0,6">
-                            <TextBlock Text="切离延时 (毫秒，0=切离即藏):" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBox x:Name="TxtDialogLeaveDelayMs" Width="80" Text="1000" VerticalContentAlignment="Center" Padding="4,2"/>
-                        </StackPanel>
-                        <CheckBox x:Name="ChkIdleHide" Content="键盘鼠标无操作后自动隐藏" IsChecked="True" Margin="0,4"/>
-                        <StackPanel Orientation="Horizontal" Margin="20,4,0,8">
-                            <TextBlock Text="无操作延时 (毫秒):" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBox x:Name="TxtIdleHideDelayMs" Width="80" Text="30000" VerticalContentAlignment="Center" Padding="4,2"/>
-                        </StackPanel>
-                        <CheckBox x:Name="ChkClearRightPane" Content="隐藏时自动清屏右侧对话窗口" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkMuteNotifications" Content="隐藏状态下屏蔽任务栏/托盘闪烁与气泡弹窗" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkMuteSound" Content="隐藏状态下屏蔽新消息提示音" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkBlockVoip" Content="隐藏状态下屏蔽密友语音/视频来电弹窗与响铃（自动亮起左上角暗记）" IsChecked="True" Margin="0,4"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,4">
-                            <CheckBox x:Name="ChkCovertDot" Content="屏幕左上角显示未读暗记（5px 微点，鼠标穿透，仅隐藏态有未读时亮起）" IsChecked="True" VerticalAlignment="Center"/>
-                            <Button Content="预览 3 秒" Padding="8,2" Margin="10,0,0,0" FontSize="11" Click="BtnPreviewDot_Click"/>
-                        </StackPanel>
-
-                        <TextBlock Text="增强与守护" FontWeight="SemiBold" FontSize="14" Margin="0,12,0,8"/>
-                        <CheckBox x:Name="ChkAntiRevoke" Content="启用纯内存消息防撤回（不改动磁盘 Weixin.dll）" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkAutoGuard" Content="后台无感守护（检测到微信重启时自动注入）" IsChecked="True" Margin="0,4"/>
-                        <CheckBox x:Name="ChkAutoStart" Content="开机自启（以静默托盘模式启动，托盘伪装名：Windows Audio Helper）" Margin="0,4"/>
-
-                        <TextBlock Text="面板密码锁（防止他人从托盘打开面板）" FontWeight="SemiBold" FontSize="14" Margin="0,12,0,8"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                            <PasswordBox x:Name="PwdNewBox" Width="180" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
-                            <Button Content="设置/修改密码" Padding="10,4" Margin="8,0,0,0" Click="BtnSetPassword_Click"/>
-                            <Button Content="清除密码" Padding="10,4" Margin="8,0,0,0" Click="BtnClearPassword_Click"/>
-                            <TextBlock x:Name="TxtPwdStatus" Text="未设置密码" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#64748B"/>
-                        </StackPanel>
-
-                        <Button Content="应用并保存全部设置" Width="160" HorizontalAlignment="Left" Padding="12,7" Margin="0,4,0,0"
-                                Background="#07C160" Foreground="White" BorderThickness="0" Click="BtnSaveSettings_Click"/>
+                <Grid x:Name="HealthPage" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                    <Border Style="{StaticResource Section}">
+                        <DockPanel>
+                            <Border x:Name="HealthBadge" Style="{StaticResource Tag}" DockPanel.Dock="Left" Padding="12" CornerRadius="12" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="HealthIcon" Style="{StaticResource Icon}" FontSize="23" Text="&#xE9D9;"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="HealthTitle" Style="{StaticResource H2}" Text="正在检查"/>
+                                <TextBlock x:Name="HealthDetail" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Row="1" Style="{StaticResource Panel}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Bottom" Text="“已加载”表示组件已就绪。“已过滤”表示本次连接中记录过过滤动作。"
+                                       Style="{StaticResource Caption}" Margin="18,12" TextWrapping="Wrap"/>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="HealthItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}" Padding="18,9">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="125"/><ColumnDefinition/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
+                                                    <TextBlock VerticalAlignment="Center" Text="{Binding Name}" FontWeight="SemiBold"/>
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Detail}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                                                    <Border Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Tag}" Tag="{Binding Tone}">
+                                                        <TextBlock Text="{Binding Status}"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+                <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,8,0">
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="切换显隐快捷键" Margin="0,0,0,8"/>
+                                <WrapPanel Margin="0,5,0,2">
+                                    <CheckBox x:Name="ChkCtrl" Content="Ctrl" Margin="0,0,22,0" IsChecked="True"/>
+                                    <CheckBox x:Name="ChkAlt" Content="Alt" Margin="0,0,22,0" IsChecked="True"/>
+                                    <CheckBox x:Name="ChkShift" Content="Shift" Margin="0,0,22,0" IsChecked="True"/>
+                                    <CheckBox x:Name="ChkWin" Content="Win" Margin="0,0,22,0" IsChecked="False"/>
+                                    <TextBlock Style="{StaticResource Caption}" Text="+" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="ComboKey" Width="90" Height="32" VerticalContentAlignment="Center" AutomationProperties.Name="快捷键"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="微信存储空间"/>
+                                <CheckBox x:Name="ChkHideDiskUsage" Style="{StaticResource Switch}"
+                                          Content="隐藏密友聊天数据统计" IsChecked="True" IsEnabled="False"/>
+                                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                           Text="隐藏模式下，在图片、视频、文件等管理列表中隐藏密友，保留原文件。"/>
+                                <TextBlock x:Name="DiskUsageHint" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                                           TextWrapping="Wrap" Text="连接微信后可调整此设置。"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="自动隐藏" Margin="0,0,0,8"/>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}" Text="毫秒" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBox DockPanel.Dock="Right" x:Name="TxtAutoHideDelay" Width="84" Height="30" Margin="16,0,0,0" Text="1500" MaxLength="10"
+                                             IsEnabled="{Binding IsChecked,ElementName=ChkAutoHide}" AutomationProperties.Name="微信失去焦点后延迟毫秒"/>
+                                    <CheckBox x:Name="ChkAutoHide" Style="{StaticResource Switch}" Content="微信失去焦点后" IsChecked="True"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}" Text="毫秒" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBox DockPanel.Dock="Right" x:Name="TxtDialogLeaveDelayMs" Width="84" Height="30" Margin="16,0,0,0" Text="1000" MaxLength="10"
+                                             IsEnabled="{Binding IsChecked,ElementName=ChkDialogLeaveHide}" AutomationProperties.Name="离开密友聊天后延迟毫秒"/>
+                                    <CheckBox x:Name="ChkDialogLeaveHide" Style="{StaticResource Switch}" Content="离开密友聊天后" IsChecked="True"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}" Text="毫秒" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBox DockPanel.Dock="Right" x:Name="TxtIdleHideDelayMs" Width="84" Height="30" Margin="16,0,0,0" Text="30000" MaxLength="10"
+                                             IsEnabled="{Binding IsChecked,ElementName=ChkIdleHide}" AutomationProperties.Name="电脑空闲后延迟毫秒"/>
+                                    <CheckBox x:Name="ChkIdleHide" Style="{StaticResource Switch}" Content="电脑空闲后" IsChecked="True"/>
+                                </DockPanel>
+                                <CheckBox x:Name="ChkClearRightPane" Style="{StaticResource Switch}" Content="隐藏时清空右侧密友聊天内容" IsChecked="True"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="通知与消息" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="ChkMuteNotifications" Style="{StaticResource Switch}" Content="隐藏时屏蔽密友托盘预览、闪烁与气泡" IsChecked="True"/>
+                                <CheckBox x:Name="ChkMuteSound" Style="{StaticResource Switch}" Content="隐藏时静音密友消息" IsChecked="True"/>
+                                <CheckBox x:Name="ChkBlockVoip" Style="{StaticResource Switch}" Content="隐藏时屏蔽密友语音和视频来电" IsChecked="True"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Height="30" Margin="16,0,0,0" Content="预览 3 秒" Click="BtnPreviewDot_Click"/>
+                                    <CheckBox x:Name="ChkCovertDot" Style="{StaticResource Switch}" Content="有隐藏未读时在左上角显示暗记" IsChecked="True"/>
+                                </DockPanel>
+                                <CheckBox x:Name="ChkAntiRevoke" Style="{StaticResource Switch}" Content="开启防撤回" IsChecked="True"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="启动与连接" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="ChkAutoGuard" Style="{StaticResource Switch}" Content="自动连接微信并在断开后重试" IsChecked="True"/>
+                                <CheckBox x:Name="ChkAutoStart" Style="{StaticResource Switch}" Content="开机时自动启动到托盘" IsChecked="False"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource H2}" Text="控制面板密码" Margin="0,0,0,8"/>
+                                <TextBlock x:Name="TxtPwdStatus" Style="{StaticResource Caption}" Margin="0,0,0,12"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="清除密码" Click="BtnClearPassword_Click" Margin="10,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="设置密码" Click="BtnSetPassword_Click" Margin="10,0,0,0"/>
+                                    <PasswordBox x:Name="PwdNewBox" Padding="10,0" VerticalContentAlignment="Center" Height="36" ToolTip="输入新密码"
+                                                 Foreground="{DynamicResource Ink}" Background="{DynamicResource Input}" BorderBrush="{DynamicResource Stroke}"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
-            </TabItem>
-        </TabControl>
-
-        <!-- Footer -->
-        <TextBlock x:Name="FooterLog" Grid.Row="2" Text="就绪（关闭窗口将最小化到系统托盘，伪装为 Windows Audio Helper）" Foreground="#64748B" FontSize="12" Margin="2,8,0,0"/>
+                <DockPanel Grid.Row="2" Margin="2,12,2,1">
+                    <TextBlock x:Name="LastSync" DockPanel.Dock="Right" Margin="12,0,0,0" Style="{StaticResource Caption}"/>
+                    <TextBlock x:Name="FooterLog" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Text="正在连接微信…"
+                               ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                </DockPanel>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

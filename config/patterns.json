@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-17",
   "apps": {
     "Weixin": {
       "target_module": "Weixin.dll",
@@ -154,8 +154,38 @@
               "enabled": true
             },
             "tray_mouse_hovered": {
-              "description": "mmui::MessageNotificationUIService::TrayMouseHovered (RVA 0x1CF9BA0, blocks tray hover unread preview popup)",
+              "description": "mmui::MessageNotificationUIService::TrayMouseHovered (RVA 0x1CF9BA0, fallback when preview filtering is unavailable)",
               "pattern": "55 56 57 53 48 81 EC 98 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 10 01 00 00 FE FF FF FF 48 89 CE B9 02 00 00 00 E8 ?? ?? ?? ?? 85 C0 0F 84 F6 00 00 00 48 8D BD F0 00 00 00 48 89 F9 E8 ?? ?? ?? ?? 48 83 BD 08 01 00 00 10",
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_build": {
+              "description": "Build disk-usage list models (RVA 0x5518980, one visibility snapshot per refresh)",
+              "pattern": "55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 98 07 00 00 48 8D AC 24 80 00 00 00 0F 29 BD 00 07 00 00 0F 29 B5 F0 06 00 00 48 C7 85 E8 06 00 00 FE FF FF FF 48 89 8D 08 05 00 00 49 83 39 00",
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_add_attachment": {
+              "description": "Add an attachment to a disk-usage conversation row (RVA 0x3B62C20)",
+              "pattern": "55 41 56 56 57 53 48 83 EC 70 48 8D 6C 24 70 48 C7 45 F8 FE FF FF FF 4C 8B 75 50 4D 85 F6 74 5F 48 8B 02 48 85 C0 74 57 49 83 78 10 00 74 50 4C 89 CE 8B 51 40 8B 80 90 00 00 00 39 C2 0F 47 C2 89 41 40 4C 01 71 48",
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_add_extra": {
+              "description": "Add supplemental storage to a disk-usage conversation row (RVA 0x3B62CE0)",
+              "pattern": "55 41 56 56 57 53 48 83 EC 70 48 8D 6C 24 70 48 C7 45 F8 FE FF FF FF 4C 89 CE 48 89 CF 8B 41 40 44 39 C0 41 0F 46 C0 89 41 40 4C 01 49 48 48 83 C7 78",
+              "offset": 0,
+              "enabled": true
+            },
+            "tray_unread_set_items": {
+              "description": "mmui::UnreadMessageHoverWindow list update (RVA 0x43F8080, copies the rows to window+0x230)",
+              "pattern": "55 41 57 41 56 41 54 56 57 53 B8 60 10 00 00 E8 ?? ?? ?? ?? 48 29 C4 48 8D AC 24 80 00 00 00 48 C7 85 D8 0F 00 00 FE FF FF FF 48 89 CE 48 8B 02 48 3B 42 08 75 18 48 8B 46 28 F6 40 09 80 74 0E 48 89 F1 48 89 D7 E8 ?? ?? ?? ?? 48 89 FA 48 8D 8E 30 02 00 00",
+              "offset": 0,
+              "enabled": true
+            },
+            "tray_unread_show": {
+              "description": "mmui::UnreadMessageHoverWindow display after the hover timer (RVA 0x43F92F0)",
+              "pattern": "55 41 56 56 57 53 48 81 EC 90 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 08 01 00 00 FE FF FF FF 48 89 D7 48 89 CE E8 ?? ?? ?? ?? 48 89 C1 E8 ?? ?? ?? ?? 84 C0 0F 84 BC 00 00 00",
               "offset": 0,
               "enabled": true
             },

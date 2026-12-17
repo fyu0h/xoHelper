@@ -27,7 +27,7 @@ public:
 
     bool IsSecretFriend(const std::string& wxid) const;
     std::vector<std::string> GetSecretFriends() const;
-    void SetSecretFriends(const std::vector<std::string>& friends);
+    [[nodiscard]] bool SetSecretFriends(const std::vector<std::string>& friends);
 
     HotkeyConfig GetHotkeyConfig() const;
     bool AutoHideOnFocusLoss() const;
@@ -42,12 +42,13 @@ public:
     bool BlockVoipWhenHidden() const;
     bool AntiRevokeEnabled() const;
     SettingsConfig GetSettingsSnapshot() const;
-    void UpdateSettings(const SettingsConfig& new_cfg);
+    [[nodiscard]] bool UpdateSettings(const SettingsConfig& new_cfg);
 
     void SetOnVisibilityChanged(std::function<void(bool)> cb);
 
 private:
     SecretState() = default;
+    bool CommitSettingsLocked(SettingsConfig next);
 
     mutable std::mutex mutex_;
     std::string settings_path_;

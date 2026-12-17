@@ -1,5 +1,7 @@
 #include "secret_state.h"
 
+#include <utility>
+
 #include "logger.h"
 
 namespace wpx {
@@ -83,20 +85,29 @@ std::vector<std::string> SecretState::GetSecretFriends() const {
     return std::vector<std::string>(config_.secret_friends.begin(), config_.secret_friends.end());
 }
 
-void SecretState::SetSecretFriends(const std::vector<std::string>& friends) {
+bool SecretState::CommitSettingsLocked(SettingsConfig next) {
+    if (settings_path_.empty() || !next.SaveToFile(settings_path_)) {
+        Logger::Instance().Warn("Could not save settings. Keeping the previous configuration.");
+        return false;
+    }
+    config_ = std::move(next);
+    revision_.fetch_add(1, std::memory_order_acq_rel);
+    return true;
+}
+
+bool SecretState::SetSecretFriends(const std::vector<std::string>& friends) {
     std::lock_guard<std::mutex> lock(mutex_);
-    config_.secret_friends.clear();
+    auto next = config_;
+    next.secret_friends.clear();
     for (const auto& f : friends) {
         if (!f.empty()) {
-            config_.secret_friends.insert(f);
+            next.secret_friends.insert(f);
         }
     }
-    if (!settings_path_.empty()) {
-        config_.SaveToFile(settings_path_);
-    }
-    revision_.fetch_add(1, std::memory_order_acq_rel);
+    if (!CommitSettingsLocked(std::move(next))) return false;
     Logger::Instance().Info("Updated secret_friends count=" +
                             std::to_string(config_.secret_friends.size()));
+    return true;
 }
 
 HotkeyConfig SecretState::GetHotkeyConfig() const {
@@ -164,16 +175,13 @@ SettingsConfig SecretState::GetSettingsSnapshot() const {
     return config_;
 }
 
-void SecretState::UpdateSettings(const SettingsConfig& new_cfg) {
+bool SecretState::UpdateSettings(const SettingsConfig& new_cfg) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        config_ = new_cfg;
-        if (!settings_path_.empty()) {
-            config_.SaveToFile(settings_path_);
-        }
-        revision_.fetch_add(1, std::memory_order_acq_rel);
+        if (!CommitSettingsLocked(new_cfg)) return false;
     }
     Logger::Instance().Info("Updated settings via IPC.");
+    return true;
 }
 
 void SecretState::SetOnVisibilityChanged(std::function<void(bool)> cb) {

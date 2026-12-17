@@ -1,0 +1,27 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Canvas" Color="#F5F7FB"/>
+    <SolidColorBrush x:Key="Paper" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Rail" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Ink" Color="#16213B"/>
+    <SolidColorBrush x:Key="Muted" Color="#64738B"/>
+    <SolidColorBrush x:Key="Hint" Color="#74839A"/>
+    <SolidColorBrush x:Key="Stroke" Color="#E1E7F0"/>
+    <SolidColorBrush x:Key="Line" Color="#ECF0F6"/>
+    <SolidColorBrush x:Key="Input" Color="#F7F9FC"/>
+    <SolidColorBrush x:Key="Hover" Color="#F0F4FA"/>
+    <SolidColorBrush x:Key="Brand" Color="#335FE4"/>
+    <SolidColorBrush x:Key="Info" Color="#315CD6"/>
+    <SolidColorBrush x:Key="InfoBg" Color="#ECF2FF"/>
+    <SolidColorBrush x:Key="Good" Color="#087659"/>
+    <SolidColorBrush x:Key="GoodBg" Color="#E4F7EF"/>
+    <SolidColorBrush x:Key="Warning" Color="#A55A0C"/>
+    <SolidColorBrush x:Key="WarningBg" Color="#FFF4E3"/>
+    <SolidColorBrush x:Key="Bad" Color="#BF3748"/>
+    <SolidColorBrush x:Key="BadBg" Color="#FCECEF"/>
+    <SolidColorBrush x:Key="MutedBg" Color="#EEF2F7"/>
+    <SolidColorBrush x:Key="Violet" Color="#7551D0"/>
+    <SolidColorBrush x:Key="VioletBg" Color="#F1ECFF"/>
+    <SolidColorBrush x:Key="Teal" Color="#14788E"/>
+    <SolidColorBrush x:Key="TealBg" Color="#E3F6FA"/>
+</ResourceDictionary>

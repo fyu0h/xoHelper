@@ -12,6 +12,7 @@ public class GuiLocalConfig
     public bool AutoGuard { get; set; } = true;
     public bool PrivateOnly { get; set; } = true;
     public bool CovertCornerDot { get; set; } = true;
+    public bool DarkMode { get; set; }
 
     private static string ConfigPath => Path.Combine(RuntimeExtractor.ConfigDir, "gui_settings.json");
 
@@ -29,15 +30,23 @@ public class GuiLocalConfig
         return new GuiLocalConfig();
     }
 
-    public void Save()
+    public bool Save()
     {
+        string temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = Path.GetDirectoryName(ConfigPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(ConfigPath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+            File.Move(temp, ConfigPath, true);
+            return true;
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            return false;
+        }
     }
 
     public static string HashPassword(string plain)
@@ -60,25 +69,24 @@ public class GuiLocalConfig
         catch { return false; }
     }
 
-    public static void SetAutoStart(bool enabled)
+    public static bool SetAutoStart(bool enabled)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
-            if (key == null) return;
+            if (key == null) return false;
             if (enabled)
             {
                 var exe = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(exe))
-                {
-                    key.SetValue(RunValueName, $"\"{exe}\" --minimized");
-                }
+                if (string.IsNullOrEmpty(exe)) return false;
+                key.SetValue(RunValueName, $"\"{exe}\" --minimized");
             }
             else
             {
                 key.DeleteValue(RunValueName, false);
             }
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 }

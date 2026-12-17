@@ -16,7 +16,20 @@ public static class RuntimeExtractor
     public static string PatternsPath => Path.Combine(ConfigDir, "patterns.json");
     public static string SettingsPath => Path.Combine(ConfigDir, "settings.json");
 
-    public static void EnsureExtracted()
+    public static bool EnsureExtracted()
+    {
+        try
+        {
+            PrepareRuntime();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static void PrepareRuntime()
     {
         Directory.CreateDirectory(RuntimeDir);
         Directory.CreateDirectory(ConfigDir);
@@ -40,6 +53,7 @@ public static class RuntimeExtractor
               "idle_hide_enabled": true,
               "idle_hide_delay_ms": 30000,
               "clear_right_pane_on_hide": true,
+              "hide_disk_usage_when_hidden": true,
               "mute_notifications_when_hidden": true,
               "mute_sound_when_hidden": true,
               "block_voip_when_hidden": true,
@@ -55,31 +69,27 @@ public static class RuntimeExtractor
     {
         var asm = Assembly.GetExecutingAssembly();
         using var stream = asm.GetManifestResourceStream(resourceName);
-        if (stream == null) return;
+        if (stream == null) throw new FileNotFoundException("Missing embedded runtime file", resourceName);
 
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
         var resBytes = ms.ToArray();
 
+        if (File.Exists(targetPath))
+        {
+            using var current = File.OpenRead(targetPath);
+            if (SHA256.HashData(current).AsSpan().SequenceEqual(SHA256.HashData(resBytes))) return;
+        }
+        // A locked or interrupted update must leave the previous file intact.
+        var temp = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            if (File.Exists(targetPath))
-            {
-                var existingHash = SHA256.HashData(File.ReadAllBytes(targetPath));
-                var newHash = SHA256.HashData(resBytes);
-                if (existingHash.AsSpan().SequenceEqual(newHash))
-                {
-                    return;
-                }
-            }
-            File.WriteAllBytes(targetPath, resBytes);
+            File.WriteAllBytes(temp, resBytes);
+            File.Move(temp, targetPath, true);
         }
-        catch (IOException)
+        finally
         {
-            // File may currently be loaded in Weixin.exe; keep using the active copy.
-        }
-        catch (UnauthorizedAccessException)
-        {
+            if (File.Exists(temp)) File.Delete(temp);
         }
     }
 }

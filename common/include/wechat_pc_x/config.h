@@ -10,6 +10,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "wechat_pc_x/version_util.h"
+
 namespace wpx {
 
 struct HotkeyConfig {
@@ -26,6 +28,7 @@ struct SettingsConfig {
     bool idle_hide_enabled = true;
     uint32_t idle_hide_delay_ms = 30000;
     bool clear_right_pane_on_hide = true;
+    bool hide_disk_usage_when_hidden = true;
     bool mute_notifications_when_hidden = true;
     bool mute_sound_when_hidden = true;
     bool block_voip_when_hidden = true;
@@ -34,7 +37,7 @@ struct SettingsConfig {
 
     static SettingsConfig LoadFromFile(const std::string& path) {
         SettingsConfig cfg;
-        std::ifstream ifs(path);
+        std::ifstream ifs(Utf8ToWide(path));
         if (!ifs.is_open()) {
             return cfg;
         }
@@ -78,6 +81,9 @@ struct SettingsConfig {
             if (j.contains("clear_right_pane_on_hide") && j["clear_right_pane_on_hide"].is_boolean()) {
                 cfg.clear_right_pane_on_hide = j["clear_right_pane_on_hide"].get<bool>();
             }
+            if (j.contains("hide_disk_usage_when_hidden") && j["hide_disk_usage_when_hidden"].is_boolean()) {
+                cfg.hide_disk_usage_when_hidden = j["hide_disk_usage_when_hidden"].get<bool>();
+            }
             if (j.contains("mute_notifications_when_hidden") && j["mute_notifications_when_hidden"].is_boolean()) {
                 cfg.mute_notifications_when_hidden = j["mute_notifications_when_hidden"].get<bool>();
             }
@@ -103,7 +109,7 @@ struct SettingsConfig {
         return cfg;
     }
 
-    bool SaveToFile(const std::string& path) const {
+    bool SaveToFile(const std::string& path) const try {
         nlohmann::json j;
         j["hotkey"] = {
             {"modifiers", hotkey.modifiers},
@@ -116,17 +122,35 @@ struct SettingsConfig {
         j["idle_hide_enabled"] = idle_hide_enabled;
         j["idle_hide_delay_ms"] = idle_hide_delay_ms;
         j["clear_right_pane_on_hide"] = clear_right_pane_on_hide;
+        j["hide_disk_usage_when_hidden"] = hide_disk_usage_when_hidden;
         j["mute_notifications_when_hidden"] = mute_notifications_when_hidden;
         j["mute_sound_when_hidden"] = mute_sound_when_hidden;
         j["block_voip_when_hidden"] = block_voip_when_hidden;
         j["anti_revoke"] = anti_revoke;
         j["secret_friends"] = std::vector<std::string>(secret_friends.begin(), secret_friends.end());
-        std::ofstream ofs(path);
-        if (!ofs.is_open()) {
-            return false;
+        // Serialize first, then flush a new sibling file before replacing the
+        // old settings. A short write or a locked destination leaves it intact.
+        const auto target = Utf8ToWide(path);
+        const std::string bytes = j.dump(2) + "\n";
+        if (target.empty() || bytes.size() > MAXDWORD) return false;
+        const auto temp = target + L"." + std::to_wstring(GetCurrentProcessId()) +
+                          L"." + std::to_wstring(GetTickCount64()) + L".tmp";
+        HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const bool flushed = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()),
+                                       &written, nullptr) &&
+                             written == bytes.size() && FlushFileBuffers(file);
+        const bool closed = CloseHandle(file) != FALSE;
+        if (flushed && closed && MoveFileExW(temp.c_str(), target.c_str(),
+                                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return true;
         }
-        ofs << j.dump(2) << "\n";
-        return ofs.good();
+        DeleteFileW(temp.c_str());
+        return false;
+    } catch (const nlohmann::json::exception&) {
+        return false;
     }
 };
 

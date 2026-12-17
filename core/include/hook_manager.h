@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "session_snapshot.h"
 #include "wechat_pc_x/config.h"
 #include "wechat_pc_x/version_util.h"
 
@@ -16,10 +17,20 @@ struct ResolvedHook {
     bool active = false;
 };
 
-struct SessionSummary {
-    std::string wxid;
-    std::string display_name;
-    bool is_secret = false;
+struct RuntimeStats {
+    uint64_t filter_calls = 0;
+    size_t last_total_sessions = 0;
+    size_t last_hidden_sessions = 0;
+    int32_t secret_unread_count = 0;
+    bool session_ready = false;
+    uint64_t session_revision = 0;
+    size_t snapshot_count = 0;
+    bool tray_preview_ready = false;
+    bool disk_usage_ready = false;
+    bool anti_revoke_active = false;
+    uint64_t tray_preview_filtered = 0;
+    uint64_t disk_usage_filtered = 0;
+    uint64_t search_filtered = 0;
 };
 
 struct FoundFriend {
@@ -40,17 +51,14 @@ public:
     uintptr_t GetWeixinBase() const { return reinterpret_cast<uintptr_t>(weixin_module_); }
     const std::unordered_map<std::string, ResolvedHook>& GetHooks() const { return hooks_; }
 
-    uint64_t GetFilterCalls() const;
-    size_t GetLastTotalSessions() const;
-    size_t GetLastHiddenSessions() const;
-    int32_t GetSecretUnreadCount() const;
+    RuntimeStats GetRuntimeStats() const;
     bool IsActiveChatSecret() const;
 
     // Safely searches current in-memory sessions on the next UI callback (timeout_ms).
     std::vector<FoundFriend> FindFriendsByKeyword(const std::string& keyword, uint32_t timeout_ms = 3000);
 
     // Returns cached snapshot of sessions (wxid + display_name) for GUI friend picker.
-    std::vector<SessionSummary> ListSessions() const;
+    SessionList ListSessions(bool force_refresh = false) const;
 
     // Applies or reverts in-memory anti-revoke patches.
     void SetAntiRevokeEnabled(bool enabled);

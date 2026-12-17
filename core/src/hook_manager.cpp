@@ -12,42 +12,19 @@
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
+#include "disk_usage_filter.h"
 #include "logger.h"
 #include "pattern_scanner.h"
 #include "secret_state.h"
+#include "tray_preview.h"
 #include "wechat_pc_x/protocol.h"
 
 namespace wpx {
 
 namespace {
-
-// Binary layout of MSVC x64 std::shared_ptr<T> (16 bytes).
-struct RawSharedPtr {
-    void* ptr;
-    void* rep;
-};
-static_assert(sizeof(RawSharedPtr) == 16, "RawSharedPtr must be 16 bytes");
-
-// Binary layout of MSVC x64 std::vector<T> (24 bytes).
-struct RawSessionVector {
-    RawSharedPtr* first;
-    RawSharedPtr* last;
-    RawSharedPtr* end_cap;
-};
-static_assert(sizeof(RawSessionVector) == 24, "RawSessionVector must be 24 bytes");
-
-// Binary layout of MSVC x64 std::string (32 bytes, SSO threshold = 16).
-struct MsvcStdString {
-    union {
-        char buf[16];
-        const char* ptr;
-    } bx;
-    size_t size;
-    size_t res;
-};
-static_assert(sizeof(MsvcStdString) == 32, "MsvcStdString must be 32 bytes");
 
 using GetSessionVectorFn = RawSessionVector*(__fastcall*)(void* chat_master_vm);
 using GetSessionVectorByKeyFn = RawSessionVector*(__fastcall*)(void* chat_master_vm, const void* key);
@@ -65,6 +42,11 @@ using MessageBeepFn = BOOL(WINAPI*)(UINT uType);
 using NotifySoundPlayFn = void(__fastcall*)(void* tray_obj);
 using NotifyNewMsgFn = void(__fastcall*)(void* notify_svc, void* msg_obj);
 using TrayMouseHoveredFn = void(__fastcall*)(void* notify_svc);
+using TrayUnreadSetItemsFn = void(__fastcall*)(void* window, const RawSessionVector* rows);
+using TrayUnreadShowFn = void(__fastcall*)(void* window, const void* anchor);
+using DiskUsageBuildFn = void(__fastcall*)(void* self, void* entries, void* extra, void* model);
+using DiskUsageAddAttachmentFn = void(__fastcall*)(void* row, void* item, void* key, uint32_t time, uint64_t size);
+using DiskUsageAddExtraFn = void(__fastcall*)(void* row, void* key, uint32_t time, uint64_t size);
 using VoipShowCallFn = void(__fastcall*)(void* voip_ui_service);
 using VoipTrayShowFn = void(__fastcall*)(void* self, void* arg2, void* arg3, void* arg4);
 using VoipRingtonePlayFn = void(__fastcall*)(void* self);
@@ -85,6 +67,16 @@ MessageBeepFn g_orig_message_beep = nullptr;
 NotifySoundPlayFn g_orig_notify_sound_play = nullptr;
 NotifyNewMsgFn g_orig_notify_new_msg = nullptr;
 TrayMouseHoveredFn g_orig_tray_mouse_hovered = nullptr;
+TrayUnreadSetItemsFn g_orig_tray_unread_set_items = nullptr;
+TrayUnreadShowFn g_orig_tray_unread_show = nullptr;
+std::atomic<bool> g_tray_preview_ready{false};
+DiskUsageBuildFn g_orig_disk_usage_build = nullptr;
+DiskUsageAddAttachmentFn g_orig_disk_usage_add_attachment = nullptr;
+DiskUsageAddExtraFn g_orig_disk_usage_add_extra = nullptr;
+std::atomic<bool> g_disk_usage_ready{false};
+std::atomic<uint64_t> g_tray_preview_filtered{0};
+std::atomic<uint64_t> g_disk_usage_filtered{0};
+std::atomic<uint64_t> g_search_filtered{0};
 std::atomic<ULONGLONG> g_last_tray_icon_ms{0};
 std::atomic<bool> g_has_normal_unread{false};
 thread_local bool t_in_secret_notify = false;
@@ -104,7 +96,9 @@ std::vector<MemoryPatchSite> g_anti_revoke_sites;
 
 std::atomic<void*> g_chat_master_vm{nullptr};
 std::mutex g_snapshot_mutex;
-std::vector<std::pair<std::string, std::string>> g_session_snapshot;  // (wxid, display_name)
+SessionSnapshot g_session_snapshot;
+SessionRefresh g_session_refresh;
+std::atomic<uint64_t> g_refresh_epoch{0};
 size_t g_wxid_offset = 0x160;
 constexpr size_t kDisplayNameOffset = 0x2C0;
 
@@ -113,11 +107,10 @@ std::vector<void*> g_session_list_views;
 std::atomic<DWORD> g_ui_thread_id{0};
 std::atomic<HHOOK> g_ui_msg_hook{nullptr};
 std::atomic<bool> g_reload_pending{false};
+std::atomic<bool> g_snapshot_pending{false};
 constexpr UINT kMsgTriggerReload = WM_APP + 0x57;
 
 std::atomic<uint64_t> g_filter_calls{0};
-std::atomic<size_t> g_last_total_sessions{0};
-std::atomic<size_t> g_last_hidden_sessions{0};
 std::atomic<int32_t> g_secret_unread_count{0};
 
 struct ShadowCacheEntry {
@@ -125,8 +118,12 @@ struct ShadowCacheEntry {
     RawSharedPtr* src_last = nullptr;
     uint64_t src_hash = 0;
     uint64_t state_rev = 0;
+    uint64_t refresh_epoch = 0;
+    uint64_t rescan_at = 0;
+    bool filtering = false;
     std::vector<RawSharedPtr> storage;
     std::vector<void*> hidden_ptrs;
+    std::vector<std::string> remark_matched_ids;
     RawSessionVector view{nullptr, nullptr, nullptr};
 };
 
@@ -193,33 +190,6 @@ int32_t TryReadUnreadCountSafe(const void* item_ptr) {
     }
 }
 
-// Plain SEH helper (no C++ destructors in frame) to safely read wxid from SessionItem.
-bool TryReadWxidSafe(const void* item_ptr, size_t wxid_offset, char* out_buf, size_t out_cap, size_t* out_len) {
-    if (!item_ptr || !out_buf || out_cap == 0 || !out_len) {
-        return false;
-    }
-    *out_len = 0;
-    __try {
-        const auto* str = reinterpret_cast<const MsvcStdString*>(
-            reinterpret_cast<const uint8_t*>(item_ptr) + wxid_offset);
-        size_t len = str->size;
-        size_t res = str->res;
-        if (len == 0 || len >= out_cap || res < len || res > 4096) {
-            return false;
-        }
-        const char* src = (res >= 16) ? str->bx.ptr : str->bx.buf;
-        if (!src) {
-            return false;
-        }
-        std::memcpy(out_buf, src, len);
-        out_buf[len] = '\0';
-        *out_len = len;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 uint64_t ComputeVectorPointerHash(const RawSharedPtr* first, const RawSharedPtr* last) {
     uint64_t h = 14695981039346656037ULL;
     for (const RawSharedPtr* it = first; it != last; ++it) {
@@ -229,8 +199,41 @@ uint64_t ComputeVectorPointerHash(const RawSharedPtr* first, const RawSharedPtr*
     return h;
 }
 
+// Both fields are UTF-8 std::strings. On 4.2.1.11 item+0x140 is a second
+// copy of the ID, not the displayed title bound to the chat list row.
+std::string ReadSessionField(const void* item, size_t offset) {
+    char buf[512];
+    size_t len = 0;
+    if (!TryReadWxidSafe(item, offset, buf, sizeof(buf), &len) ||
+        std::memchr(buf, '\0', len) ||
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, buf, static_cast<int>(len), nullptr, 0) <= 0) {
+        return {};
+    }
+    return std::string(buf, len);
+}
+
+void UpdateUnreadCounts(const ShadowCacheEntry& entry) {
+    int64_t unread_sum = 0;
+    for (void* item : entry.hidden_ptrs) unread_sum += TryReadUnreadCountSafe(item);
+    g_secret_unread_count.store(static_cast<int32_t>((std::min)(unread_sum, int64_t{INT32_MAX})),
+                                std::memory_order_relaxed);
+    const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
+    const bool normal_unread = std::any_of(entry.storage.begin(), entry.storage.begin() + check_n,
+        [](const RawSharedPtr& row) { return TryReadUnreadCountSafe(row.ptr) > 0; });
+    g_has_normal_unread.store(normal_unread, std::memory_order_relaxed);
+}
+
 RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     g_filter_calls.fetch_add(1, std::memory_order_relaxed);
+    if (src && src->first == src->last) {
+        std::lock_guard<std::mutex> slk(g_snapshot_mutex);
+        if (g_session_snapshot.Clear(src)) {
+            g_secret_unread_count.store(0, std::memory_order_relaxed);
+            g_has_normal_unread.store(false, std::memory_order_relaxed);
+            g_refresh_epoch.fetch_add(1, std::memory_order_release);
+        }
+        return src;
+    }
     if (!src || !src->first || !src->last || src->last <= src->first) {
         return src;
     }
@@ -239,7 +242,6 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     if (count > 50000) {
         return src;
     }
-    g_last_total_sessions.store(count, std::memory_order_relaxed);
 
     // Handle one-shot find_friend query safely on WeChat's UI thread.
     {
@@ -265,7 +267,7 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
                 }
                 size_t disp_len = 0;
                 std::string disp;
-                if (TryReadWxidSafe(it->ptr, 0x140, disp_buf, sizeof(disp_buf), &disp_len)) {
+                if (TryReadWxidSafe(it->ptr, kDisplayNameOffset, disp_buf, sizeof(disp_buf), &disp_len)) {
                     disp.assign(disp_buf, disp_len);
                 }
 
@@ -346,174 +348,78 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
 
     auto& state = SecretState::Instance();
     const uint64_t hash = ComputeVectorPointerHash(src->first, src->last);
-
-    if (!state.IsHidden() || !state.HasSecretFriends()) {
-        g_last_hidden_sessions.store(0, std::memory_order_relaxed);
-        g_secret_unread_count.store(0, std::memory_order_relaxed);
-
-        // Still capture/refresh the GUI session snapshot even when secret_friends is empty
-        // or currently visible, so first-time users can immediately pick friends in the UI.
-        static std::atomic<uint64_t> g_last_passthrough_snap_hash{0};
-        if (g_last_passthrough_snap_hash.load(std::memory_order_relaxed) != hash) {
-            std::vector<std::pair<std::string, std::string>> snapshot;
-            const size_t snap_limit = (std::min)(count, size_t{2000});
-            snapshot.reserve(snap_limit);
-            size_t private_chat_count = 0;
-            char field_buf[256]{};
-            char disp_buf[256]{};
-            for (const RawSharedPtr* it = src->first; it != src->last && snapshot.size() < snap_limit; ++it) {
-                size_t field_len = 0;
-                size_t disp_len = 0;
-                if (!TryReadWxidSafe(it->ptr, g_wxid_offset, field_buf, sizeof(field_buf), &field_len)) {
-                    continue;
-                }
-                std::string wxid_str(field_buf, field_len);
-                std::string disp_str;
-                if (TryReadWxidSafe(it->ptr, kDisplayNameOffset, disp_buf, sizeof(disp_buf), &disp_len)) {
-                    disp_str.assign(disp_buf, disp_len);
-                }
-                bool is_secret = state.IsSecretFriend(wxid_str) ||
-                                 (!disp_str.empty() && state.IsSecretFriend(disp_str));
-                bool is_official = wxid_str.rfind("gh_", 0) == 0 ||
-                                   wxid_str == "brandservicesessionholder" ||
-                                   wxid_str == "newsapp" ||
-                                   wxid_str == "fmessage";
-                if (!is_official || is_secret) {
-                    if (wxid_str.find("@chatroom") == std::string::npos && !is_official) {
-                        ++private_chat_count;
-                    }
-                    snapshot.emplace_back(wxid_str, disp_str.empty() ? wxid_str : disp_str);
-                }
-            }
-            if (!snapshot.empty() && private_chat_count > 0) {
-                std::lock_guard<std::mutex> slk(g_snapshot_mutex);
-                if (snapshot.size() >= g_session_snapshot.size() / 2 || g_session_snapshot.empty()) {
-                    g_session_snapshot = std::move(snapshot);
-                    g_last_passthrough_snap_hash.store(hash, std::memory_order_relaxed);
-                }
-            }
-        }
-        return src;
-    }
-
     const uint64_t rev = state.GetRevision();
+    const uint64_t epoch = g_refresh_epoch.load(std::memory_order_acquire);
+    const uint64_t now = GetTickCount64();
 
     std::lock_guard<std::mutex> lock(g_shadow_mutex);
     auto& entry_ptr = g_shadow_cache[src];
-    if (!entry_ptr) {
-        entry_ptr = std::make_unique<ShadowCacheEntry>();
-    }
+    if (!entry_ptr) entry_ptr = std::make_unique<ShadowCacheEntry>();
     ShadowCacheEntry& entry = *entry_ptr;
 
-    if (entry.src_first == src->first &&
-        entry.src_last == src->last &&
-        entry.src_hash == hash &&
-        entry.state_rev == rev) {
-        // Fast O(k) refresh of secret friends' unread count (k = hidden secret friends).
-        int32_t unread_sum = 0;
-        for (void* p : entry.hidden_ptrs) {
-            unread_sum += TryReadUnreadCountSafe(p);
-        }
-        g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
-
-        // Check top 30 visible (non-secret) sessions for any normal unread messages.
-        bool normal_unread = false;
-        const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
-        for (size_t i = 0; i < check_n; ++i) {
-            if (TryReadUnreadCountSafe(entry.storage[i].ptr) > 0) {
-                normal_unread = true;
-                break;
-            }
-        }
-        g_has_normal_unread.store(normal_unread, std::memory_order_relaxed);
-        return &entry.view;
+    if (entry.src_first == src->first && entry.src_last == src->last &&
+        entry.src_hash == hash && entry.state_rev == rev &&
+        entry.refresh_epoch == epoch && now < entry.rescan_at) {
+        std::lock_guard<std::mutex> slk(g_snapshot_mutex);
+        if (src == g_session_snapshot.source) UpdateUnreadCounts(entry);
+        return entry.filtering ? &entry.view : src;
     }
 
+    // The client can populate titles or change a remark in place, even when
+    // every shared_ptr is unchanged. Recheck on demand and periodically on
+    // live list callbacks. Visible and hidden modes publish the same rows.
+    const auto& selected = state.GetSettingsSnapshot().secret_friends;
+    entry.filtering = state.IsHidden() && !selected.empty();
     entry.storage.clear();
-    entry.storage.reserve(count);
+    if (entry.filtering) entry.storage.reserve(count);
     entry.hidden_ptrs.clear();
+    entry.remark_matched_ids.clear();
 
-    size_t hidden_count = 0;
-    int32_t unread_sum = 0;
-    char field_buf[256]{};
-    char disp_buf[256]{};
-    std::vector<std::pair<std::string, std::string>> snapshot;
-    const size_t snap_limit = (std::min)(count, size_t{2000});
-    snapshot.reserve(snap_limit);
-    size_t private_chat_count = 0;
-
+    SessionRows snapshot;
+    const size_t limit = (std::min)(count, SessionRows::kLimit);
+    snapshot.rows.reserve(limit);
+    snapshot.index.reserve(limit);
+    bool missing_name = false;
     for (const RawSharedPtr* it = src->first; it != src->last; ++it) {
-        bool is_secret = false;
-        size_t field_len = 0;
-        size_t disp_len = 0;
-        std::string wxid_str;
-        std::string disp_str;
+        const auto id = ReadSessionField(it->ptr, g_wxid_offset);
+        const auto name = ReadSessionField(it->ptr, kDisplayNameOffset);
+        const bool by_id = selected.contains(id);
+        const bool by_name = !name.empty() && selected.contains(name);
+        snapshot.Add(id, name, by_id || by_name);
+        missing_name |= name.empty() || name == id;
 
-        // 1. Check wxid (item + 0x160)
-        if (TryReadWxidSafe(it->ptr, g_wxid_offset, field_buf, sizeof(field_buf), &field_len)) {
-            wxid_str.assign(field_buf, field_len);
-            if (state.IsSecretFriend(wxid_str)) {
-                is_secret = true;
-            }
-        }
-        // 2. Check display name / remark (item + 0x2C0)
-        if (TryReadWxidSafe(it->ptr, kDisplayNameOffset, disp_buf, sizeof(disp_buf), &disp_len)) {
-            disp_str.assign(disp_buf, disp_len);
-            if (!is_secret && state.IsSecretFriend(disp_str)) {
-                is_secret = true;
-            }
-        }
-
-        if (snapshot.size() < snap_limit && !wxid_str.empty()) {
-            // Exclude official accounts (gh_*) and internal holder items from the friend picker snapshot
-            // unless already selected as a secret friend.
-            bool is_official = wxid_str.rfind("gh_", 0) == 0 ||
-                               wxid_str == "brandservicesessionholder" ||
-                               wxid_str == "newsapp" ||
-                               wxid_str == "fmessage";
-            if (!is_official || is_secret) {
-                if (wxid_str.find("@chatroom") == std::string::npos && !is_official) {
-                    ++private_chat_count;
-                }
-                snapshot.emplace_back(wxid_str, disp_str.empty() ? wxid_str : disp_str);
-            }
-        }
-
-        if (is_secret) {
-            ++hidden_count;
-            entry.hidden_ptrs.push_back(it->ptr);
-            unread_sum += TryReadUnreadCountSafe(it->ptr);
+        if (!entry.filtering) {
+            if (snapshot.rows.size() == limit) break;
             continue;
         }
-        entry.storage.push_back(*it);
-    }
-
-    g_secret_unread_count.store(unread_sum, std::memory_order_relaxed);
-    bool normal_unread = false;
-    const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
-    for (size_t i = 0; i < check_n; ++i) {
-        if (TryReadUnreadCountSafe(entry.storage[i].ptr) > 0) {
-            normal_unread = true;
-            break;
+        if (by_id || by_name) {
+            // Secondary lists and rows beyond the picker limit still supply
+            // IDs for the tray and storage views when matching by remark.
+            if (!by_id && !id.empty()) entry.remark_matched_ids.push_back(id);
+            entry.hidden_ptrs.push_back(it->ptr);
+        } else {
+            entry.storage.push_back(*it);
         }
     }
-    g_has_normal_unread.store(normal_unread, std::memory_order_relaxed);
 
-    // Only update GUI snapshot from the main session list (which has private chats),
-    // never let the official-account/service-account sub-list overwrite it.
-    if (!snapshot.empty() && private_chat_count > 0) {
+    {
         std::lock_guard<std::mutex> slk(g_snapshot_mutex);
-        if (snapshot.size() >= g_session_snapshot.size() / 2 || g_session_snapshot.empty()) {
-            g_session_snapshot = std::move(snapshot);
+        if (rev == state.GetRevision()) {
+            g_session_snapshot.SetSelection(selected);
+            if (g_session_snapshot.Publish(src, std::move(snapshot), count, entry.hidden_ptrs.size())) {
+                UpdateUnreadCounts(entry);
+            }
         }
     }
 
-    g_last_hidden_sessions.store(hidden_count, std::memory_order_relaxed);
+    entry.refresh_epoch = epoch;
+    entry.rescan_at = now + (missing_name ? 2000 : 15000);
     entry.src_first = src->first;
     entry.src_last = src->last;
     entry.src_hash = hash;
     entry.state_rev = rev;
 
+    if (!entry.filtering) return src;
     if (entry.storage.empty()) {
         static RawSharedPtr kEmptySentinel{nullptr, nullptr};
         entry.view.first = &kEmptySentinel;
@@ -576,31 +482,33 @@ void SafeClearRightPaneIfSecret() {
     }
 }
 
-void SafeInvokeSingleReload(void* lv) {
+void SafeInvokeSingleReload(void* lv, bool visibility_changed) {
     if (!lv || !g_virtual_list_reload) {
         return;
     }
     __try {
-        // Clear VirtualListView's cached selected_index_ (+0x2C0/+0x2C4) so shifted rows
-        // never leave a ghost green highlight ("selecting two items") after reload.
-        auto* base = reinterpret_cast<uint8_t*>(lv);
-        *reinterpret_cast<int32_t*>(base + 0x2C0) = -1;
-        *reinterpret_cast<int32_t*>(base + 0x2C4) = -1;
+        if (visibility_changed) {
+            // Only a visibility change shifts row indices. Refreshing the
+            // picker must leave the current selection and chat pane intact.
+            auto* base = reinterpret_cast<uint8_t*>(lv);
+            *reinterpret_cast<int32_t*>(base + 0x2C0) = -1;
+            *reinterpret_cast<int32_t*>(base + 0x2C4) = -1;
+        }
         g_virtual_list_reload(lv, -1, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         // Ignore if a list view was destroyed or transiently invalid.
     }
 }
 
-void SafeInvokeReloadOnUiThread() {
-    SafeClearRightPaneIfSecret();
+void SafeInvokeReloadOnUiThread(bool visibility_changed) {
+    if (visibility_changed) SafeClearRightPaneIfSecret();
     std::vector<void*> views;
     {
         std::lock_guard<std::mutex> lock(g_list_views_mutex);
         views = g_session_list_views;
     }
     for (void* lv : views) {
-        SafeInvokeSingleReload(lv);
+        SafeInvokeSingleReload(lv, visibility_changed);
     }
 }
 
@@ -608,8 +516,10 @@ LRESULT CALLBACK UiGetMessageHookProc(int code, WPARAM wparam, LPARAM lparam) {
     if (code >= 0 && wparam == PM_REMOVE && lparam != 0) {
         const auto* msg = reinterpret_cast<const MSG*>(lparam);
         if (msg->message == kMsgTriggerReload || g_reload_pending.load(std::memory_order_acquire)) {
-            if (g_reload_pending.exchange(false, std::memory_order_acq_rel)) {
-                SafeInvokeReloadOnUiThread();
+            const bool visibility_changed = g_reload_pending.exchange(false, std::memory_order_acq_rel);
+            const bool refresh = g_snapshot_pending.exchange(false, std::memory_order_acq_rel);
+            if (visibility_changed || refresh) {
+                SafeInvokeReloadOnUiThread(visibility_changed);
             }
         }
     }
@@ -764,13 +674,114 @@ void __fastcall DetourNotifySoundPlay(void* tray_obj) {
     }
 }
 
+enum class HiddenSurface { Tray, DiskUsage };
+
+std::unordered_set<std::string> GetHiddenConversationIds(HiddenSurface surface) {
+    auto& state = SecretState::Instance();
+    if (!state.IsHidden()) return {};
+    const uint64_t rev = state.GetRevision();
+    auto cfg = state.GetSettingsSnapshot();
+    if (cfg.secret_friends.empty() ||
+        (surface == HiddenSurface::DiskUsage && !cfg.hide_disk_usage_when_hidden) ||
+        (surface == HiddenSurface::Tray && !cfg.mute_notifications_when_hidden)) return {};
+
+    // Keep the picker snapshot as a fallback until the current lists are rebuilt.
+    // Match only configured names, never IDs inferred from another remark.
+    std::vector<std::string> matched_ids;
+    {
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        for (const auto& [id, name] : g_session_snapshot.data.rows) {
+            if (cfg.secret_friends.contains(name)) matched_ids.push_back(id);
+        }
+    }
+    cfg.secret_friends.insert(matched_ids.begin(), matched_ids.end());
+    {
+        std::lock_guard<std::mutex> lock(g_shadow_mutex);
+        if (rev == state.GetRevision()) {
+            for (const auto& [_, entry] : g_shadow_cache) {
+                if (!entry || entry->state_rev != rev) continue;
+                const auto& ids = entry->remark_matched_ids;
+                cfg.secret_friends.insert(ids.begin(), ids.end());
+            }
+        }
+    }
+    return std::move(cfg.secret_friends);
+}
+
+void __fastcall DetourDiskUsageBuild(void* self, void* entries, void* extra, void* model) {
+    if (!g_orig_disk_usage_build) return;
+    if (!g_disk_usage_ready.load(std::memory_order_acquire)) {
+        g_orig_disk_usage_build(self, entries, extra, model);
+        return;
+    }
+    const DiskUsageFilter filter(GetHiddenConversationIds(HiddenSurface::DiskUsage));
+    g_orig_disk_usage_build(self, entries, extra, model);
+}
+
+// WeChat only appends rows with a nonzero total to the two conversation lists.
+// Omit contributions before it builds the search, sort and selection vectors.
+// The underlying records, selection indices and cleanup operations are untouched.
+void __fastcall DetourDiskUsageAddAttachment(void* row, void* item, void* key, uint32_t time, uint64_t size) {
+    if (DiskUsageFilter::ShouldSkip(row)) {
+        g_disk_usage_filtered.fetch_add(1, std::memory_order_relaxed);
+    } else if (g_orig_disk_usage_add_attachment) {
+        g_orig_disk_usage_add_attachment(row, item, key, time, size);
+    }
+}
+
+void __fastcall DetourDiskUsageAddExtra(void* row, void* key, uint32_t time, uint64_t size) {
+    if (DiskUsageFilter::ShouldSkip(row)) {
+        g_disk_usage_filtered.fetch_add(1, std::memory_order_relaxed);
+    } else if (g_orig_disk_usage_add_extra) {
+        g_orig_disk_usage_add_extra(row, key, time, size);
+    }
+}
+
 void __fastcall DetourTrayMouseHovered(void* notify_svc) {
-    if (ShouldSuppressVisualNotification()) {
-        return;  // Suppress tray-hover unread preview popup when only secret friends have unread.
+    // Never decide whether to show a whole card from the main list's unread
+    // counters. With older patterns, deny the preview until both hooks are live.
+    if (!g_tray_preview_ready.load(std::memory_order_acquire) &&
+        !GetHiddenConversationIds(HiddenSurface::Tray).empty()) {
+        return;
     }
     if (g_orig_tray_mouse_hovered) {
         g_orig_tray_mouse_hovered(notify_svc);
     }
+}
+
+void __fastcall DetourTrayUnreadSetItems(void* window, const RawSessionVector* rows) {
+    if (!g_orig_tray_unread_set_items) return;
+    const auto hidden = GetHiddenConversationIds(HiddenSurface::Tray);
+    if (hidden.empty()) {
+        g_orig_tray_unread_set_items(window, rows);
+        return;
+    }
+
+    // The native setter copies shared_ptrs synchronously. Keep the borrowed
+    // rows alive for this call only, without mutating the notification queue.
+    auto visible = tray_preview::FilterRows(rows, hidden);
+    const RawSharedPtr* first_row = nullptr;
+    const size_t count = tray_preview::ReadRows(rows, first_row);
+    if (count > visible.size()) {
+        g_tray_preview_filtered.fetch_add(count - visible.size(), std::memory_order_relaxed);
+    }
+    RawSharedPtr empty{};
+    auto* first = visible.empty() ? &empty : visible.data();
+    const RawSessionVector view{first, first + visible.size(), first + visible.size()};
+    // Passing an empty list also closes the card if it is already on screen.
+    g_orig_tray_unread_set_items(window, &view);
+}
+
+void __fastcall DetourTrayUnreadShow(void* window, const void* anchor) {
+    // The timer fires after hover. Check the actual window rows in case the
+    // list is now empty or the user switched to hidden mode in the meantime.
+    const auto hidden = GetHiddenConversationIds(HiddenSurface::Tray);
+    if (!hidden.empty() &&
+        (!g_tray_preview_ready.load(std::memory_order_acquire) ||
+         !tray_preview::CanShow(window, hidden))) {
+        return;
+    }
+    if (g_orig_tray_unread_show) g_orig_tray_unread_show(window, anchor);
 }
 
 BOOL WINAPI DetourPlaySoundW(LPCWSTR pszSound, HMODULE hmod, DWORD fdwSound) {
@@ -1068,6 +1079,7 @@ std::vector<int> BuildFilteredSearchIndices(void* section) {
                 indices.push_back(static_cast<int>(i));
             }
         }
+        g_search_filtered.fetch_add(scan_limit - indices.size(), std::memory_order_relaxed);
         // Keep unloaded tail indices intact if section has more items beyond scan_limit.
         for (int i = static_cast<int>(scan_limit); i < raw_count && i < 2000; ++i) {
             indices.push_back(i);
@@ -1152,10 +1164,24 @@ BOOL CALLBACK InvalidateProcessWindowsProc(HWND hwnd, LPARAM lparam) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == static_cast<DWORD>(lparam) && IsWindowVisible(hwnd)) {
-        InvalidateRect(hwnd, nullptr, FALSE);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_INTERNALPAINT);
         PostMessageW(hwnd, WM_PAINT, 0, 0);
     }
     return TRUE;
+}
+
+void RequestSessionRefresh() {
+    // Never wait for a UI response or call client code on the pipe thread.
+    // Before a list view exists only the window repaint can be scheduled.
+    g_refresh_epoch.fetch_add(1, std::memory_order_release);
+    const DWORD tid = g_ui_thread_id.load(std::memory_order_acquire);
+    if (tid && g_ui_msg_hook.load(std::memory_order_acquire) &&
+        !g_snapshot_pending.exchange(true, std::memory_order_acq_rel)) {
+        if (!PostThreadMessageW(tid, kMsgTriggerReload, 0, 0)) {
+            g_snapshot_pending.store(false, std::memory_order_release);
+        }
+    }
+    EnumWindows(InvalidateProcessWindowsProc, static_cast<LPARAM>(GetCurrentProcessId()));
 }
 
 }  // namespace
@@ -1165,21 +1191,42 @@ HookManager& HookManager::Instance() {
     return inst;
 }
 
-uint64_t HookManager::GetFilterCalls() const {
-    return g_filter_calls.load(std::memory_order_relaxed);
-}
-
-size_t HookManager::GetLastTotalSessions() const {
-    return g_last_total_sessions.load(std::memory_order_relaxed);
-}
-
-size_t HookManager::GetLastHiddenSessions() const {
-    return g_last_hidden_sessions.load(std::memory_order_relaxed);
-}
-
-int32_t HookManager::GetSecretUnreadCount() const {
-    return g_secret_unread_count.load(std::memory_order_relaxed) +
-           g_secret_voip_missed.load(std::memory_order_relaxed);
+RuntimeStats HookManager::GetRuntimeStats() const {
+    RuntimeStats stats;
+    stats.filter_calls = g_filter_calls.load(std::memory_order_relaxed);
+    const auto& state = SecretState::Instance();
+    const auto& selected = state.GetSettingsSnapshot().secret_friends;
+    bool refresh = false;
+    {
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        g_session_snapshot.SetSelection(selected);
+        stats.session_ready = g_session_snapshot.Ready();
+        stats.session_revision = g_session_snapshot.revision;
+        stats.snapshot_count = g_session_snapshot.data.rows.size();
+        stats.last_total_sessions = g_session_snapshot.total;
+        if (state.IsHidden() && !selected.empty()) {
+            stats.last_hidden_sessions = g_session_snapshot.hidden;
+            const int64_t unread = stats.last_hidden_sessions ?
+                g_secret_unread_count.load(std::memory_order_relaxed) : 0;
+            stats.secret_unread_count = static_cast<int32_t>((std::min)(int64_t{INT32_MAX},
+                unread + g_secret_voip_missed.load(std::memory_order_relaxed)));
+        }
+        refresh = g_session_refresh.Request(GetTickCount64(),
+            stats.session_ready && !g_session_snapshot.waiting_for_names, false);
+    }
+    if (refresh) RequestSessionRefresh();
+    stats.tray_preview_ready = g_tray_preview_ready.load(std::memory_order_acquire);
+    stats.disk_usage_ready = g_disk_usage_ready.load(std::memory_order_acquire);
+    stats.tray_preview_filtered = g_tray_preview_filtered.load(std::memory_order_relaxed);
+    stats.disk_usage_filtered = g_disk_usage_filtered.load(std::memory_order_relaxed);
+    stats.search_filtered = g_search_filtered.load(std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(g_patch_mutex);
+        stats.anti_revoke_active = g_anti_revoke_sites.size() == 2 &&
+            std::all_of(g_anti_revoke_sites.begin(), g_anti_revoke_sites.end(),
+                        [](const MemoryPatchSite& site) { return site.applied; });
+    }
+    return stats;
 }
 
 std::vector<FoundFriend> HookManager::FindFriendsByKeyword(const std::string& keyword, uint32_t timeout_ms) {
@@ -1201,31 +1248,19 @@ std::vector<FoundFriend> HookManager::FindFriendsByKeyword(const std::string& ke
     return g_find_results;
 }
 
-std::vector<SessionSummary> HookManager::ListSessions() const {
-    std::vector<SessionSummary> out;
-    std::vector<std::pair<std::string, std::string>> snap;
+SessionList HookManager::ListSessions(bool force_refresh) const {
+    const auto& selected = SecretState::Instance().GetSettingsSnapshot().secret_friends;
+    SessionList list;
+    bool refresh = false;
     {
-        std::lock_guard<std::mutex> slk(g_snapshot_mutex);
-        snap = g_session_snapshot;
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        g_session_snapshot.SetSelection(selected);
+        list = g_session_snapshot.List();
+        refresh = g_session_refresh.Request(GetTickCount64(),
+            list.session_ready && !g_session_snapshot.waiting_for_names, force_refresh);
     }
-    if (snap.empty()) {
-        EnumWindows(InvalidateProcessWindowsProc, static_cast<LPARAM>(GetCurrentProcessId()));
-    }
-    auto& state = SecretState::Instance();
-    std::unordered_set<std::string> seen;
-    out.reserve(snap.size() + 8);
-    for (const auto& [wxid, disp] : snap) {
-        bool sec = state.IsSecretFriend(wxid) || state.IsSecretFriend(disp);
-        out.push_back({wxid, disp, sec});
-        seen.insert(wxid);
-    }
-    for (const auto& sec_id : state.GetSecretFriends()) {
-        if (seen.find(sec_id) == seen.end()) {
-            out.push_back({sec_id, sec_id, true});
-            seen.insert(sec_id);
-        }
-    }
-    return out;
+    if (refresh) RequestSessionRefresh();
+    return list;
 }
 
 void HookManager::SetAntiRevokeEnabled(bool enabled) {
@@ -1297,6 +1332,11 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                     Logger::Instance().Info(hoss.str());
 
                     void* target = reinterpret_cast<void*>(rh.address);
+                    auto install = [target]<typename Fn>(Fn detour, Fn* original) {
+                        return MH_CreateHook(target, reinterpret_cast<void*>(detour),
+                                             reinterpret_cast<void**>(original)) == MH_OK &&
+                               MH_EnableHook(target) == MH_OK;
+                    };
                     if (name == "session_list_filter") {
                         g_wxid_offset = entry.wxid_offset;
                         if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourGetSessionVector),
@@ -1408,6 +1448,16 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
                         } else {
                             Logger::Instance().Error("Failed to create/enable tray_mouse_hovered hook.");
                         }
+                    } else if (name == "tray_unread_set_items") {
+                        rh.active = install(&DetourTrayUnreadSetItems, &g_orig_tray_unread_set_items);
+                    } else if (name == "tray_unread_show") {
+                        rh.active = install(&DetourTrayUnreadShow, &g_orig_tray_unread_show);
+                    } else if (name == "disk_usage_build") {
+                        rh.active = install(&DetourDiskUsageBuild, &g_orig_disk_usage_build);
+                    } else if (name == "disk_usage_add_attachment") {
+                        rh.active = install(&DetourDiskUsageAddAttachment, &g_orig_disk_usage_add_attachment);
+                    } else if (name == "disk_usage_add_extra") {
+                        rh.active = install(&DetourDiskUsageAddExtra, &g_orig_disk_usage_add_extra);
                     } else if (name == "voip_tray_show") {
                         if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipTrayShow),
                                           reinterpret_cast<void**>(&g_orig_voip_tray_show)) == MH_OK &&
@@ -1436,35 +1486,48 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
         break;
     }
 
-    // Hook user32!FlashWindowEx, user32!FlashWindow, and shell32!Shell_NotifyIconW for notification mute when hidden.
-    if (MH_CreateHookApi(L"user32", "FlashWindowEx", reinterpret_cast<void*>(&DetourFlashWindowEx),
-                         reinterpret_cast<void**>(&g_orig_flash_window_ex)) == MH_OK) {
-        hooks_["notification_flash_mute"] = {"notification_flash_mute", 0, true};
-        Logger::Instance().Info("Enabled user32!FlashWindowEx notification mute hook.");
+    const auto active = [this](const char* name) {
+        auto it = hooks_.find(name);
+        return it != hooks_.end() && it->second.active;
+    };
+    if (active("disk_usage_build") && active("disk_usage_add_attachment") && active("disk_usage_add_extra")) {
+        g_disk_usage_ready.store(true, std::memory_order_release);
+        Logger::Instance().Info("Enabled disk-usage conversation filtering.");
+    } else {
+        Logger::Instance().Warn("Disk-usage conversation filtering unavailable for this version.");
     }
-    if (MH_CreateHookApi(L"user32", "FlashWindow", reinterpret_cast<void*>(&DetourFlashWindow),
-                         reinterpret_cast<void**>(&g_orig_flash_window)) == MH_OK) {
-        Logger::Instance().Info("Enabled user32!FlashWindow notification mute hook.");
+    if (active("tray_unread_set_items") && active("tray_unread_show")) {
+        g_tray_preview_ready.store(true, std::memory_order_release);
+        Logger::Instance().Info("Enabled per-conversation tray preview filtering.");
+    } else if (active("tray_mouse_hovered") || active("tray_unread_show")) {
+        Logger::Instance().Warn("Tray row filtering unavailable; hidden mode will suppress the entire preview.");
+    } else {
+        Logger::Instance().Warn("Tray preview protection unavailable for this version.");
     }
-    if (MH_CreateHookApi(L"shell32", "Shell_NotifyIconW", reinterpret_cast<void*>(&DetourShellNotifyIconW),
-                         reinterpret_cast<void**>(&g_orig_shell_notify_icon_w)) == MH_OK) {
-        hooks_["notification_balloon_mute"] = {"notification_balloon_mute", 0, true};
-        Logger::Instance().Info("Enabled shell32!Shell_NotifyIconW balloon & tray-blink mute hook.");
-    }
-    if (MH_CreateHookApi(L"winmm", "PlaySoundW", reinterpret_cast<void*>(&DetourPlaySoundW),
-                         reinterpret_cast<void**>(&g_orig_play_sound_w)) == MH_OK) {
-        hooks_["notification_sound_mute"] = {"notification_sound_mute", 0, true};
-        Logger::Instance().Info("Enabled winmm!PlaySoundW notification sound mute hook.");
-    }
-    if (MH_CreateHookApi(L"winmm", "PlaySoundA", reinterpret_cast<void*>(&DetourPlaySoundA),
-                         reinterpret_cast<void**>(&g_orig_play_sound_a)) == MH_OK) {
-        Logger::Instance().Info("Enabled winmm!PlaySoundA notification sound mute hook.");
-    }
-    if (MH_CreateHookApi(L"user32", "MessageBeep", reinterpret_cast<void*>(&DetourMessageBeep),
-                         reinterpret_cast<void**>(&g_orig_message_beep)) == MH_OK) {
-        Logger::Instance().Info("Enabled user32!MessageBeep notification sound mute hook.");
-    }
-    MH_EnableHook(MH_ALL_HOOKS);
+
+    // Report the result of enabling each notification API independently.
+    // A successful creation by itself does not mean an API is active.
+    auto install_api = [this]<typename Fn>(const char* key, const wchar_t* module,
+                                           const char* api, Fn detour, Fn* original) {
+        void* target = nullptr;
+        const bool enabled = MH_CreateHookApiEx(module, api, reinterpret_cast<void*>(detour),
+            reinterpret_cast<void**>(original), &target) == MH_OK && target &&
+            MH_EnableHook(target) == MH_OK;
+        hooks_[key] = {key, 0, enabled};
+        if (!enabled) Logger::Instance().Warn(std::string("Notification API unavailable: ") + api);
+    };
+    install_api("notification_flash_mute", L"user32", "FlashWindowEx",
+                &DetourFlashWindowEx, &g_orig_flash_window_ex);
+    install_api("notification_flash_legacy_mute", L"user32", "FlashWindow",
+                &DetourFlashWindow, &g_orig_flash_window);
+    install_api("notification_balloon_mute", L"shell32", "Shell_NotifyIconW",
+                &DetourShellNotifyIconW, &g_orig_shell_notify_icon_w);
+    install_api("notification_sound_mute", L"winmm", "PlaySoundW",
+                &DetourPlaySoundW, &g_orig_play_sound_w);
+    install_api("notification_sound_ansi_mute", L"winmm", "PlaySoundA",
+                &DetourPlaySoundA, &g_orig_play_sound_a);
+    install_api("notification_beep_mute", L"user32", "MessageBeep",
+                &DetourMessageBeep, &g_orig_message_beep);
 
     // Apply in-memory anti-revoke if enabled in settings.json.
     if (SecretState::Instance().AntiRevokeEnabled()) {
@@ -1475,6 +1538,8 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
 }
 
 void HookManager::Shutdown() {
+    g_tray_preview_ready.store(false, std::memory_order_release);
+    g_disk_usage_ready.store(false, std::memory_order_release);
     SetAntiRevokeEnabled(false);
     {
         std::lock_guard<std::mutex> plk(g_patch_mutex);
@@ -1490,6 +1555,7 @@ void HookManager::Shutdown() {
     }
     g_ui_thread_id.store(0, std::memory_order_release);
     g_reload_pending.store(false, std::memory_order_release);
+    g_snapshot_pending.store(false, std::memory_order_release);
 
     if (mh_initialized_) {
         MH_DisableHook(MH_ALL_HOOKS);
@@ -1502,10 +1568,29 @@ void HookManager::Shutdown() {
     g_virtual_list_reload = nullptr;
     g_orig_search_visible_count = nullptr;
     g_orig_search_get_item_at = nullptr;
+    g_orig_tray_mouse_hovered = nullptr;
+    g_orig_tray_unread_set_items = nullptr;
+    g_orig_tray_unread_show = nullptr;
+    g_orig_disk_usage_build = nullptr;
+    g_orig_disk_usage_add_attachment = nullptr;
+    g_orig_disk_usage_add_extra = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_shadow_mutex);
         g_shadow_cache.clear();
     }
+    {
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        g_session_snapshot = {};
+        g_session_refresh = {};
+    }
+    g_chat_master_vm.store(nullptr, std::memory_order_release);
+    g_filter_calls.store(0, std::memory_order_relaxed);
+    g_secret_unread_count.store(0, std::memory_order_relaxed);
+    g_secret_voip_missed.store(0, std::memory_order_relaxed);
+    g_has_normal_unread.store(false, std::memory_order_relaxed);
+    g_tray_preview_filtered.store(0, std::memory_order_relaxed);
+    g_disk_usage_filtered.store(0, std::memory_order_relaxed);
+    g_search_filtered.store(0, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(g_search_cache_mutex);
         g_search_cache.clear();
@@ -1519,6 +1604,9 @@ void HookManager::NotifyVisibilityChanged(bool is_hidden) {
                             (is_hidden ? "HIDDEN" : "VISIBLE"));
     if (!is_hidden) {
         g_secret_voip_missed.store(0, std::memory_order_relaxed);
+        g_secret_unread_count.store(0, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        g_session_snapshot.hidden = 0;
     }
     g_reload_pending.store(true, std::memory_order_release);
     DWORD ui_tid = g_ui_thread_id.load(std::memory_order_acquire);

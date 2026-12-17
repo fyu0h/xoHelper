@@ -121,6 +121,7 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                 {"idle_hide_enabled", snap_cfg.idle_hide_enabled},
                 {"idle_hide_delay_ms", snap_cfg.idle_hide_delay_ms},
                 {"clear_right_pane_on_hide", snap_cfg.clear_right_pane_on_hide},
+                {"hide_disk_usage_when_hidden", snap_cfg.hide_disk_usage_when_hidden},
                 {"mute_notifications_when_hidden", snap_cfg.mute_notifications_when_hidden},
                 {"mute_sound_when_hidden", snap_cfg.mute_sound_when_hidden},
                 {"block_voip_when_hidden", snap_cfg.block_voip_when_hidden},
@@ -131,11 +132,21 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                 hooks_j[name] = {{"address", h.address}, {"active", h.active}};
             }
             resp["hooks"] = hooks_j;
+            const auto stats = HookManager::Instance().GetRuntimeStats();
             resp["stats"] = {
-                {"filter_calls", HookManager::Instance().GetFilterCalls()},
-                {"last_total_sessions", HookManager::Instance().GetLastTotalSessions()},
-                {"last_hidden_sessions", HookManager::Instance().GetLastHiddenSessions()},
-                {"secret_unread_count", HookManager::Instance().GetSecretUnreadCount()},
+                {"filter_calls", stats.filter_calls},
+                {"last_total_sessions", stats.last_total_sessions},
+                {"last_hidden_sessions", stats.last_hidden_sessions},
+                {"secret_unread_count", stats.secret_unread_count},
+                {"session_ready", stats.session_ready},
+                {"session_revision", stats.session_revision},
+                {"snapshot_count", stats.snapshot_count},
+                {"tray_preview_ready", stats.tray_preview_ready},
+                {"disk_usage_ready", stats.disk_usage_ready},
+                {"anti_revoke_active", stats.anti_revoke_active},
+                {"tray_preview_filtered", stats.tray_preview_filtered},
+                {"disk_usage_filtered", stats.disk_usage_filtered},
+                {"search_filtered", stats.search_filtered},
             };
         } else if (cmd == "toggle") {
             bool hidden = SecretState::Instance().ToggleHidden();
@@ -153,22 +164,28 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                     if (f.is_string()) friends.push_back(f.get<std::string>());
                 }
             }
-            SecretState::Instance().SetSecretFriends(friends);
-            HookManager::Instance().NotifyVisibilityChanged(SecretState::Instance().IsHidden());
-            resp["ok"] = true;
-            resp["count"] = friends.size();
+            if (SecretState::Instance().SetSecretFriends(friends)) {
+                HookManager::Instance().NotifyVisibilityChanged(SecretState::Instance().IsHidden());
+                resp["ok"] = true;
+                resp["count"] = friends.size();
+            } else {
+                resp = {{"ok", false}, {"error", "save_failed"}};
+            }
         } else if (cmd == "list_sessions") {
-            auto sessions = HookManager::Instance().ListSessions();
+            const auto list = HookManager::Instance().ListSessions(req.value("force_refresh", false));
             nlohmann::json arr = nlohmann::json::array();
-            for (const auto& s : sessions) {
+            for (const auto& s : list.sessions) {
                 arr.push_back({
                     {"wxid", s.wxid},
                     {"display_name", s.display_name},
                     {"is_secret", s.is_secret},
+                    {"is_placeholder", s.is_placeholder},
                 });
             }
             resp["ok"] = true;
-            resp["sessions"] = arr;
+            resp["session_ready"] = list.session_ready;
+            resp["session_revision"] = list.session_revision;
+            resp["sessions"] = std::move(arr);
         } else if (cmd == "set_options") {
             auto cfg = SecretState::Instance().GetSettingsSnapshot();
             if (req.contains("auto_hide_on_focus_loss") && req["auto_hide_on_focus_loss"].is_boolean()) {
@@ -191,6 +208,9 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
             }
             if (req.contains("clear_right_pane_on_hide") && req["clear_right_pane_on_hide"].is_boolean()) {
                 cfg.clear_right_pane_on_hide = req["clear_right_pane_on_hide"].get<bool>();
+            }
+            if (req.contains("hide_disk_usage_when_hidden") && req["hide_disk_usage_when_hidden"].is_boolean()) {
+                cfg.hide_disk_usage_when_hidden = req["hide_disk_usage_when_hidden"].get<bool>();
             }
             if (req.contains("mute_notifications_when_hidden") && req["mute_notifications_when_hidden"].is_boolean()) {
                 cfg.mute_notifications_when_hidden = req["mute_notifications_when_hidden"].get<bool>();
@@ -216,10 +236,13 @@ std::string IpcServer::HandleRequest(const std::string& request_json) {
                     cfg.hotkey.key = hk["key"].get<std::string>();
                 }
             }
-            SecretState::Instance().UpdateSettings(cfg);
-            HookManager::Instance().SetAntiRevokeEnabled(cfg.anti_revoke);
-            if (on_reload_hotkey_) on_reload_hotkey_();
-            resp["ok"] = true;
+            if (SecretState::Instance().UpdateSettings(cfg)) {
+                HookManager::Instance().SetAntiRevokeEnabled(cfg.anti_revoke);
+                if (on_reload_hotkey_) on_reload_hotkey_();
+                resp["ok"] = true;
+            } else {
+                resp = {{"ok", false}, {"error", "save_failed"}};
+            }
         } else if (cmd == "find_friend") {
             std::string query = req.value("query", "");
             auto found = HookManager::Instance().FindFriendsByKeyword(query, 8000);

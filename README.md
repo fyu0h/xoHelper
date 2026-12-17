@@ -1,6 +1,7 @@
-<h1 align="center">xoHelper</h1>
+<h1 align="center">xoHelper · Windows 微信密友助手</h1>
 
-<p align="center">Windows 微信密友助手 · 按名单切换会话显隐，单独管理通知和存储空间里的聊天统计</p>
+<p align="center">在微信电脑版中一键隐藏选中的聊天，单独管理消息通知、托盘预览和存储空间统计。</p>
+<p align="center"><sub>Privacy controls for WeChat on Windows · x64</sub></p>
 
 <p align="center">
   <a href="https://github.com/fyu0h/xoHelper/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/fyu0h/xoHelper?style=flat&amp;label=Release&amp;color=335fe4"></a>
@@ -24,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/roster-dark.png">
-    <img src="docs/images/roster.png" alt="名单管理面板，显示会话总数、已选密友、已隐藏会话和隐藏未读数" width="780">
+    <img src="docs/images/roster.png" alt="Windows 微信密友助手的名单管理面板，显示已选密友、已隐藏会话和未读数" width="780">
   </picture>
   <br>
   <sub>界面预览使用模拟数据。<a href="docs/images/health.png">查看功能自检</a> · <a href="docs/images/storage.png">查看存储空间设置</a></sub>
@@ -39,7 +40,9 @@
 
 右上角可切换深浅色，左侧 **微信多开** 可启动另一个实例。关闭面板后助手会留在系统托盘。要暂停自动连接，请点 **安全卸载**。要完全退出，请从托盘菜单选择 **停止服务并退出**。
 
-## 功能与版本
+## 微信电脑版兼容性
+
+xoHelper 适用于 Windows x64 版微信（WeChat for Windows）。下表列出了两个版本的功能差异。
 
 | 功能 | 微信 4.2.1.11 x64 | 微信 4.2.0.13 x64 |
 | --- | --- | --- |
@@ -47,7 +50,7 @@
 | 托盘悬停预览 | 按会话过滤，保留普通聊天 | 未配置 |
 | 存储空间的聊天数据统计 | 可单独开关 | 未配置 |
 | 提示音、闪烁、气泡与来电 | 可分组开关 | 部分组件缺失 |
-| 防撤回 | 可开关 | 可开关 |
+| 微信防撤回 | 可开关 | 可开关 |
 
 表中列出的是仓库提供的[版本配置](config/patterns.json)。微信更新后，请以 **功能自检** 和实际界面为准。会话隐藏只作用于当前电脑，聊天记录和原文件仍保留在设备上。
 

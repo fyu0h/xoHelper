@@ -59,12 +59,18 @@ struct SessionRows {
         }
         return true;
     }
+
+    bool SameIds(const SessionRows& other) const {
+        return index.size() == other.index.size() &&
+            std::all_of(rows.begin(), rows.end(), [&](const auto& row) { return other.index.contains(row.first); });
+    }
 };
 
 // All access is serialized by the caller. Source is a comparison token only.
 struct SessionSnapshot {
     SessionRows data;
     const void* source = nullptr;
+    const void* counts_source = nullptr;
     size_t total = 0;
     size_t hidden = 0;
     bool waiting_for_names = false;
@@ -73,11 +79,42 @@ struct SessionSnapshot {
 
     bool Ready() const { return !data.rows.empty(); }
 
+    bool RefreshComplete(bool hiding) const {
+        if (!Ready() || waiting_for_names) return false;
+        if (!hiding || hidden != 0 || selected.empty()) return true;
+        // A roster carried over from visible mode can be ready before any
+        // filtered counts arrive. Only retry if there is an actual match.
+        return std::none_of(data.rows.begin(), data.rows.end(), [&](const auto& row) {
+            return selected.contains(row.first) || selected.contains(row.second);
+        });
+    }
+
+    void ResetCounts() {
+        counts_source = nullptr;
+        hidden = 0;
+    }
+
+    // The roster can be larger than the list receiving unread updates. Allow
+    // an observed match to supply counts without replacing or summing rosters.
+    // An unrelated empty or partial list must not erase a better observation.
+    bool ObserveCounts(const void* candidate, size_t filtered) {
+        if (candidate != source && candidate != counts_source &&
+            (filtered == 0 || filtered < hidden)) return false;
+        counts_source = candidate;
+        hidden = filtered;
+        return true;
+    }
+
     bool Clear(const void* candidate) {
-        if (!source || source != candidate) return false;
+        if (!source || source != candidate) {
+            if (!counts_source || counts_source != candidate) return false;
+            ResetCounts();
+            return true;
+        }
         data = {};
         source = nullptr;
-        total = hidden = 0;
+        total = 0;
+        ResetCounts();
         waiting_for_names = false;
         ++revision;
         return true;
@@ -89,7 +126,12 @@ struct SessionSnapshot {
             // Prefer the mixed chat list over group-only and smaller secondary
             // lists. A known main list can still shrink after deletions.
             if (data.has_private && !rows.has_private) return false;
-            if (data.has_private == rows.has_private && rows.rows.size() <= data.rows.size()) return false;
+            if (data.has_private == rows.has_private) {
+                if (rows.rows.size() < data.rows.size()) return false;
+                // A recreated main list can have exactly the same IDs. The
+                // source and counts still change without a roster revision.
+                if (rows.rows.size() == data.rows.size() && !rows.SameIds(data)) return false;
+            }
         }
         if (!rows.SameNames(data)) ++revision;
         waiting_for_names = std::any_of(rows.rows.begin(), rows.rows.end(), [](const auto& row) {
@@ -98,7 +140,7 @@ struct SessionSnapshot {
         data = std::move(rows);
         source = candidate;
         total = count;
-        hidden = hidden_count;
+        ObserveCounts(candidate, hidden_count);
         return true;
     }
 
@@ -106,7 +148,7 @@ struct SessionSnapshot {
         if (ids != selected) {
             selected = ids;
             // A new selection has not necessarily reached the UI thread yet.
-            hidden = 0;
+            ResetCounts();
             ++revision;
         }
     }

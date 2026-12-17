@@ -33,6 +33,11 @@ internal static class Program
         var status = Bind<JsonNode?>("ApplyStatus");
         var sessions = Bind<JsonObject>("ApplySessions");
         var theme = Bind<bool>("SetTheme");
+        var dotPreview = Bind<bool>("SetDotPreview");
+        var dotVisible = type.GetProperty("ShouldShowCornerDot", flags)?.GetGetMethod(true)
+            ?.CreateDelegate<Func<bool>>(window) ?? throw new MissingMemberException("ShouldShowCornerDot");
+        var local = type.GetField("_localCfg", flags)?.GetValue(window) as GuiLocalConfig
+            ?? throw new MissingFieldException("_localCfg");
         T Control<T>(string name) where T : FrameworkElement =>
             window.FindName(name) as T ?? throw new InvalidOperationException($"Missing {name}");
         var list = Control<ListBox>("SessionListView");
@@ -201,6 +206,47 @@ internal static class Program
         status(Sample.Status(3));
         Check(storage.IsEnabled && storage.IsChecked == true && StorageStatus() == "已过滤",
             "Current core restores the storage switch");
+
+        // Use the preview constructor's in-memory config and inspect the visibility decision.
+        // No overlay, timer, IPC or configuration writes are needed.
+        Check(local.CovertCornerDot && dotVisible(), "Hidden unread enables the corner dot by default");
+        status(Sample.Status(0));
+        Check(!dotVisible() && Stat("Unread") == "—", "No confirmed count while waiting for sessions");
+        var earlyUnread = Sample.Status(0);
+        earlyUnread["stats"]!["secret_unread_count"] = 2L;
+        status(earlyUnread);
+        Check(dotVisible() && Stat("Unread") == "2" && Stat("Total") == "—",
+            "Positive unread is independent of roster readiness");
+        var visible = Sample.Status(3);
+        visible["hidden"] = false;
+        status(visible);
+        Check(!dotVisible(), "Visible mode ignores stale unread");
+        status(Sample.Status(3));
+        Check(dotVisible(), "Hidden mode restores the reminder");
+        status(null);
+        Check(!dotVisible() && Stat("Unread") == "—", "Disconnect clears the reminder");
+        local.CovertCornerDot = false;
+        status(Sample.Status(3));
+        Check(!dotVisible() && Stat("Unread") == "1", "Opting out only disables the dot");
+        dotPreview(true);
+        Check(dotVisible(), "Manual preview works while reminders are disabled");
+        dotPreview(false);
+        Check(!dotVisible(), "Preview respects the disabled setting on exit");
+
+        local.CovertCornerDot = true;
+        status(Sample.Status(3));
+        dotPreview(true);
+        var read = Sample.Status(3);
+        read["stats"]!["secret_unread_count"] = 0L;
+        status(read);
+        Check(dotVisible() && Stat("Unread") == "0", "Preview stays on while messages are read");
+        dotPreview(false);
+        Check(!dotVisible(), "Preview ends immediately after messages are read");
+        dotPreview(true);
+        status(earlyUnread);
+        Check(dotVisible() && Stat("Unread") == "2", "Unread count updates during preview");
+        dotPreview(false);
+        Check(dotVisible(), "A new unread keeps the dot on without another poll");
         Console.WriteLine($"Dashboard checks passed: {passed}");
     }
 

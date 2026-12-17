@@ -76,8 +76,9 @@ public partial class MainWindow
         bool? hidden = _connected ? status!["hidden"]?.GetValue<bool>() : null;
         _ready = stats?["session_ready"]?.GetValue<bool>() ?? (stats?["last_total_sessions"]?.GetValue<long>() > 0);
         var unread = stats?["secret_unread_count"]?.GetValue<long>();
-        if (!_dotPreviewActive)
-            _covertDot?.SetDotVisible(_localCfg.CovertCornerDot && hidden == true && _ready && unread > 0);
+        // An unread count can arrive before the roster, including during a preview.
+        _hasHiddenUnread = hidden == true && unread > 0;
+        UpdateCornerDot();
 
         StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, _connected ? "Good" : "Hint");
         ConnectionText.Text = _connected ? "已连接微信" : "未连接微信";
@@ -91,7 +92,8 @@ public partial class MainWindow
         ModeIcon.Text = hidden == true ? "\uE72E" : hidden == false ? "\uE890" : "\uE823";
         StatTotal.Text = _ready ? (stats?["snapshot_count"] ?? stats?["last_total_sessions"])?.ToString() ?? "—" : "—";
         StatHidden.Text = _ready && hidden.HasValue ? stats?["last_hidden_sessions"]?.ToString() ?? "—" : "—";
-        StatUnread.Text = _ready && hidden.HasValue ? unread?.ToString() ?? "—" : "—";
+        StatUnread.Text = _hasHiddenUnread ? unread.ToString() :
+            _ready && hidden.HasValue && unread.HasValue ? "0" : "—";
         if (_connected)
         {
             string? pid = status!["pid"]?.ToString();
@@ -329,9 +331,10 @@ public partial class MainWindow
         }
 
         _localCfg.AutoGuard = ChkAutoGuard.IsChecked == true;
+        bool previousDot = _localCfg.CovertCornerDot;
         _localCfg.CovertCornerDot = ChkCovertDot.IsChecked == true;
-        if (!SaveLocalSettings()) return;
-        if (!_localCfg.CovertCornerDot) _covertDot?.SetDotVisible(false);
+        if (!SaveLocalSettings()) { _localCfg.CovertCornerDot = previousDot; return; }
+        UpdateCornerDot();
         bool startupSaved = GuiLocalConfig.SetAutoStart(ChkAutoStart.IsChecked == true);
         if (!_connected || !_haveSettings)
         {

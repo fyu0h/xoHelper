@@ -362,7 +362,8 @@
                                 <CheckBox x:Name="ChkBlockVoip" Style="{StaticResource Switch}" Content="隐藏时屏蔽密友语音和视频来电" IsChecked="True"/>
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Height="30" Margin="16,0,0,0" Content="预览 3 秒" Click="BtnPreviewDot_Click"/>
-                                    <CheckBox x:Name="ChkCovertDot" Style="{StaticResource Switch}" Content="有隐藏未读时在左上角显示暗记" IsChecked="True"/>
+                                    <CheckBox x:Name="ChkCovertDot" Style="{StaticResource Switch}" Content="左上角未读提醒（小红点）" IsChecked="True"
+                                              ToolTip="隐藏模式下有密友未读时，在主屏幕左上角显示红点。预览持续 3 秒。"/>
                                 </DockPanel>
                                 <CheckBox x:Name="ChkAntiRevoke" Style="{StaticResource Switch}" Content="开启防撤回" IsChecked="True"/>
                             </StackPanel>

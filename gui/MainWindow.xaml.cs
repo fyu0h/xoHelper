@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     private readonly CovertIndicatorWindow? _covertDot;
     private readonly SemaphoreSlim _operations = new(1);
     private WinForms.NotifyIcon? _trayIcon;
+    private bool _hasHiddenUnread;
+    private bool ShouldShowCornerDot => _dotPreviewActive || (_localCfg.CovertCornerDot && _hasHiddenUnread);
     private bool _reallyExiting, _dotPreviewActive, _started, _paused, _connected, _ready, _haveList, _haveSettings;
     private bool _runtimeReady;
     private string? _pid, _listRevision, _friendSignature;
@@ -301,16 +303,22 @@ public partial class MainWindow : Window
     }
 
 
+    private void UpdateCornerDot() => _covertDot?.SetDotVisible(ShouldShowCornerDot);
+
+    private void SetDotPreview(bool active)
+    {
+        _dotPreviewActive = active;
+        UpdateCornerDot();
+    }
+
     private async void BtnPreviewDot_Click(object sender, RoutedEventArgs e)
     {
         if (_dotPreviewActive || _covertDot == null) return;
-        _dotPreviewActive = true;
-        _covertDot.SetDotVisible(true);
-        FooterLog.Text = "正在预览左上角暗记，3 秒后结束。";
+        SetDotPreview(true);
+        FooterLog.Text = "正在预览主屏幕左上角的小红点，3 秒后结束。";
         await Task.Delay(3000);
-        _dotPreviewActive = false;
-        _covertDot.SetDotVisible(false);
-        FooterLog.Text = "预览已结束。";
-        await RunAsync(() => RefreshStatusAsync());
+        if (_reallyExiting) return;
+        SetDotPreview(false);
+        FooterLog.Text = ShouldShowCornerDot ? "预览已结束，仍有隐藏未读，红点将继续显示。" : "预览已结束。";
     }
 }

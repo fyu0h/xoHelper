@@ -70,6 +70,51 @@ int main() {
     CHECK(snap.Clear(&main_list) && !snap.Ready() && snap.total == 0);
     CHECK(snap.Publish(&main_list, groups, 1, 0) && snap.Ready());
 
+    // Switching back to hidden mode can give the same roster a new source.
+    // Reproduce the case where 2 saved contacts match but filtering still reports 0.
+    SessionSnapshot live;
+    live.SetSelection({"a", "b"});
+    SessionRows initial;
+    initial.Add("a", "A", true);
+    initial.Add("b", "B", true);
+    initial.Add("c", "C", false);
+    CHECK(live.Publish(&main_list, initial, 3, 0));
+    CHECK(live.RefreshComplete(false) && !live.RefreshComplete(true));
+    const auto stable_revision = live.revision;
+    SessionRows next;
+    next.Add("c", "C", false);
+    next.Add("a", "A", true);
+    next.Add("b", "B", true);
+    CHECK(live.Publish(&other_list, next, 3, 2));
+    CHECK(live.hidden == 2 && live.source == &other_list && live.revision == stable_revision);
+    CHECK(live.RefreshComplete(true));
+    CHECK(!live.Clear(&main_list));
+    CHECK(live.hidden == 2);
+
+    int unrelated_list = 0;
+    CHECK(!live.ObserveCounts(&unrelated_list, 0));
+    CHECK(!live.ObserveCounts(&unrelated_list, 1));
+    CHECK(live.hidden == 2);
+    live.ResetCounts();
+    CHECK(live.hidden == 0);
+    // A filtered subset observed after a mode change can report activity,
+    // but should not replace the full list used by the contact picker.
+    SessionRows subset;
+    subset.Add("b", "B", true);
+    CHECK(!live.Publish(&main_list, subset, 1, 1));
+    CHECK(live.ObserveCounts(&main_list, 1) && live.hidden == 1);
+    CHECK(!live.ObserveCounts(&unrelated_list, 0));
+    CHECK(live.List().sessions.size() == 3 && live.revision == stable_revision);
+    CHECK(live.ObserveCounts(&main_list, 0) && live.hidden == 0);
+    CHECK(live.ObserveCounts(&main_list, 1));
+    CHECK(live.Clear(&main_list) && live.hidden == 0 && live.Ready());
+    CHECK(live.ObserveCounts(&other_list, 2));
+    live.SetSelection({"c"});
+    CHECK(live.hidden == 0 && live.counts_source == nullptr);
+    CHECK(!live.RefreshComplete(true));
+    live.SetSelection({"not-in-roster"});
+    CHECK(live.RefreshComplete(true));
+
     SessionRows large;
     for (size_t i = 0; i < SessionRows::kLimit + 10; ++i) {
         large.Add("wxid_" + std::to_string(i), "", false);

@@ -212,11 +212,13 @@ std::string ReadSessionField(const void* item, size_t offset) {
     return std::string(buf, len);
 }
 
-void UpdateUnreadCounts(const ShadowCacheEntry& entry) {
+void UpdateUnreadCounts(const RawSessionVector* src, const ShadowCacheEntry& entry) {
     int64_t unread_sum = 0;
     for (void* item : entry.hidden_ptrs) unread_sum += TryReadUnreadCountSafe(item);
     g_secret_unread_count.store(static_cast<int32_t>((std::min)(unread_sum, int64_t{INT32_MAX})),
                                 std::memory_order_relaxed);
+    // A filtered subset cannot establish that ordinary conversations are read.
+    if (src != g_session_snapshot.source) return;
     const size_t check_n = (std::min)(entry.storage.size(), size_t{30});
     const bool normal_unread = std::any_of(entry.storage.begin(), entry.storage.begin() + check_n,
         [](const RawSharedPtr& row) { return TryReadUnreadCountSafe(row.ptr) > 0; });
@@ -229,7 +231,7 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
         std::lock_guard<std::mutex> slk(g_snapshot_mutex);
         if (g_session_snapshot.Clear(src)) {
             g_secret_unread_count.store(0, std::memory_order_relaxed);
-            g_has_normal_unread.store(false, std::memory_order_relaxed);
+            if (!g_session_snapshot.Ready()) g_has_normal_unread.store(false, std::memory_order_relaxed);
             g_refresh_epoch.fetch_add(1, std::memory_order_release);
         }
         return src;
@@ -361,7 +363,9 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
         entry.src_hash == hash && entry.state_rev == rev &&
         entry.refresh_epoch == epoch && now < entry.rescan_at) {
         std::lock_guard<std::mutex> slk(g_snapshot_mutex);
-        if (src == g_session_snapshot.source) UpdateUnreadCounts(entry);
+        if (rev == state.GetRevision() && g_session_snapshot.ObserveCounts(src, entry.hidden_ptrs.size())) {
+            UpdateUnreadCounts(src, entry);
+        }
         return entry.filtering ? &entry.view : src;
     }
 
@@ -406,8 +410,10 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
         std::lock_guard<std::mutex> slk(g_snapshot_mutex);
         if (rev == state.GetRevision()) {
             g_session_snapshot.SetSelection(selected);
-            if (g_session_snapshot.Publish(src, std::move(snapshot), count, entry.hidden_ptrs.size())) {
-                UpdateUnreadCounts(entry);
+            const size_t filtered = entry.hidden_ptrs.size();
+            if (g_session_snapshot.Publish(src, std::move(snapshot), count, filtered) ||
+                g_session_snapshot.ObserveCounts(src, filtered)) {
+                UpdateUnreadCounts(src, entry);
             }
         }
     }
@@ -1204,15 +1210,15 @@ RuntimeStats HookManager::GetRuntimeStats() const {
         stats.session_revision = g_session_snapshot.revision;
         stats.snapshot_count = g_session_snapshot.data.rows.size();
         stats.last_total_sessions = g_session_snapshot.total;
-        if (state.IsHidden() && !selected.empty()) {
+        const bool hiding = state.IsHidden();
+        if (hiding && !selected.empty()) {
             stats.last_hidden_sessions = g_session_snapshot.hidden;
             const int64_t unread = stats.last_hidden_sessions ?
                 g_secret_unread_count.load(std::memory_order_relaxed) : 0;
             stats.secret_unread_count = static_cast<int32_t>((std::min)(int64_t{INT32_MAX},
                 unread + g_secret_voip_missed.load(std::memory_order_relaxed)));
         }
-        refresh = g_session_refresh.Request(GetTickCount64(),
-            stats.session_ready && !g_session_snapshot.waiting_for_names, false);
+        refresh = g_session_refresh.Request(GetTickCount64(), g_session_snapshot.RefreshComplete(hiding), false);
     }
     if (refresh) RequestSessionRefresh();
     stats.tray_preview_ready = g_tray_preview_ready.load(std::memory_order_acquire);
@@ -1257,7 +1263,7 @@ SessionList HookManager::ListSessions(bool force_refresh) const {
         g_session_snapshot.SetSelection(selected);
         list = g_session_snapshot.List();
         refresh = g_session_refresh.Request(GetTickCount64(),
-            list.session_ready && !g_session_snapshot.waiting_for_names, force_refresh);
+            g_session_snapshot.RefreshComplete(SecretState::Instance().IsHidden()), force_refresh);
     }
     if (refresh) RequestSessionRefresh();
     return list;
@@ -1606,7 +1612,7 @@ void HookManager::NotifyVisibilityChanged(bool is_hidden) {
         g_secret_voip_missed.store(0, std::memory_order_relaxed);
         g_secret_unread_count.store(0, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_snapshot_mutex);
-        g_session_snapshot.hidden = 0;
+        g_session_snapshot.ResetCounts();
     }
     g_reload_pending.store(true, std::memory_order_release);
     DWORD ui_tid = g_ui_thread_id.load(std::memory_order_acquire);

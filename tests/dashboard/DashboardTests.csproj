@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../gui/WeChat_PC_x_GUI.csproj" />
+    <EmbeddedResource Include="../../gui/App.xaml" LogicalName="App.xaml" />
   </ItemGroup>
 </Project>

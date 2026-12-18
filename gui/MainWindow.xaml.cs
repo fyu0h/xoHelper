@@ -55,21 +55,15 @@ public partial class MainWindow : Window
         _covertDot = new();
         Width = Math.Max(MinWidth, Math.Min(Width, SystemParameters.WorkArea.Width - 24));
         Height = Math.Max(MinHeight, Math.Min(Height, SystemParameters.WorkArea.Height - 24));
-        if (_localCfg.PasswordHash.Length > 0) Opacity = 0;
         InitTrayIcon();
         _pollTimer.Tick += async (_, _) => await RunAsync(() => RefreshStatusAsync(automatic: true), poll: true);
-        Loaded += OnLoaded;
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    internal Task StartPollingAsync()
     {
-        Loaded -= OnLoaded;
         _started = true;
-        if (Environment.GetCommandLineArgs().Contains("--minimized", StringComparer.OrdinalIgnoreCase) ||
-            !VerifyPasswordIfNeeded()) Hide();
-        Opacity = 1;
         _pollTimer.Start();
-        await RunAsync(() => RefreshStatusAsync(automatic: true));
+        return RunAsync(() => RefreshStatusAsync(automatic: true));
     }
 
     private void SetTheme(bool dark)
@@ -174,7 +168,7 @@ public partial class MainWindow : Window
         {
             Icon = SystemIcons.Application,
             Visible = true,
-            Text = "Windows Audio Helper",
+            Text = "xoHelper",
         };
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("打开控制面板", null, (_, _) => RestoreWindow());
@@ -195,7 +189,7 @@ public partial class MainWindow : Window
         _trayIcon.DoubleClick += (_, _) => RestoreWindow();
     }
 
-    private void RestoreWindow()
+    internal void RestoreWindow()
     {
         if (!VerifyPasswordIfNeeded()) return;
         Show();
@@ -209,7 +203,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
-            FooterLog.Text = "已最小化到系统托盘（Windows Audio Helper）";
+            FooterLog.Text = "已最小化到系统托盘（xoHelper）";
         }
     }
 

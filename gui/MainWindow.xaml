@@ -372,7 +372,8 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource H2}" Text="启动与连接" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="ChkAutoGuard" Style="{StaticResource Switch}" Content="自动连接微信并在断开后重试" IsChecked="True"/>
-                                <CheckBox x:Name="ChkAutoStart" Style="{StaticResource Switch}" Content="开机时自动启动到托盘" IsChecked="False"/>
+                                <CheckBox x:Name="ChkAutoStart" Style="{StaticResource Switch}" Content="开机时自动启动到托盘" IsChecked="False"
+                                          ToolTip="登录 Windows 时只显示托盘图标。双击 xoHelper 可打开控制面板。"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Section}">

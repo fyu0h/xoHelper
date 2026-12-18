@@ -3,9 +3,11 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using WeChat_PC_x_GUI;
 
 internal static class Program
@@ -20,7 +22,26 @@ internal static class Program
             _ => throw new ArgumentException("Usage: DashboardTests [--output directory]")
         };
 
-        // Never start App or show a window. Only the preview constructor skips IPC, timers and local configuration.
+        int passed = 0;
+        void Check(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+            passed++;
+        }
+
+        // Check the startup markup without starting the production app or its IPC.
+        using var markup = typeof(Program).Assembly.GetManifestResourceStream("App.xaml")!;
+        var app = XElement.Load(markup);
+        Check(app.Attribute("StartupUri") == null && (string?)app.Attribute("ShutdownMode") == "OnExplicitShutdown",
+            "WPF must not open a panel automatically or exit while in the tray");
+        var inTray = typeof(App).GetMethod("StartInTray", BindingFlags.Static | BindingFlags.NonPublic)
+            ?.CreateDelegate<Func<string[], bool>>() ?? throw new MissingMethodException("StartInTray");
+        Check(inTray(["--minimized"]), "Login starts in tray");
+        Check(inTray(["--other", "--MINIMIZED"]), "Tray argument is case insensitive");
+        Check(!inTray([]), "Manual launch opens the panel");
+        Check(!inTray(["--minimized-extra"]), "Only the exact tray argument is accepted");
+
+        // Only the preview constructor skips IPC, timers and local configuration.
         _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var type = typeof(MainWindow);
@@ -48,12 +69,6 @@ internal static class Program
         string StorageStatus() => health.Items.Cast<HealthCheck>().Single(c => c.Name == "聊天数据管理").Status;
         string Stat(string name) => Control<TextBlock>("Stat" + name).Text;
         SessionItemModel Row(int index) => (SessionItemModel)list.Items[index];
-        int passed = 0;
-        void Check(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
-            passed++;
-        }
         void Page(string name)
         {
             Control<RadioButton>("Nav" + name).IsChecked = true;
@@ -98,6 +113,8 @@ internal static class Program
         var light = ((SolidColorBrush)window.Background).Color;
         status(null);
         Layout("offline");
+        Check(!window.IsVisible && new WindowInteropHelper(window).Handle == IntPtr.Zero,
+            "Initializing the panel and processing events does not create a native window");
         Check(list.Items.Count == 0 && !save.IsEnabled && !Control<Button>("BtnAdd").IsEnabled, "Offline actions");
         Check(!storage.IsEnabled && storage.IsChecked == true, "Storage defaults on but is unavailable offline");
         Refresh(0);

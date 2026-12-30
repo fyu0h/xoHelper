@@ -160,6 +160,9 @@ struct HookPatternEntry {
     std::string pattern;  // e.g. "48 89 5C 24 ?? 57 48 83 EC 20"
     int64_t offset = 0;
     size_t wxid_offset = 0x160;
+    bool resolve_func_start = false;
+    std::string xref_string;
+    std::string xref_tag;
     bool enabled = false;
 };
 
@@ -202,6 +205,9 @@ struct PatternDatabase {
                                 entry.pattern = hv.value("pattern", "");
                                 entry.offset = hv.value("offset", int64_t{0});
                                 entry.wxid_offset = hv.value("wxid_offset", size_t{0x160});
+                                entry.resolve_func_start = hv.value("resolve_func_start", false);
+                                entry.xref_string = hv.value("xref_string", "");
+                                entry.xref_tag = hv.value("xref_tag", "");
                                 entry.enabled = hv.value("enabled", false);
                                 prof.hooks[k] = std::move(entry);
                             }

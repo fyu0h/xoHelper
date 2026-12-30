@@ -15,6 +15,12 @@ struct Row {
 };
 static_assert(offsetof(Row, id) == 0x50 && offsetof(Row, selected) == 0x70);
 
+struct ShiftedRow {
+    uint8_t padding[0x68]{};
+    MsvcStdString id{};
+};
+static_assert(offsetof(ShiftedRow, id) == 0x68);
+
 void Check(bool ok, const char* scenario) {
     if (!ok) {
         std::fprintf(stderr, "FAIL: %s\n", scenario);
@@ -52,4 +58,19 @@ int main() {
     }
     Check(!DiskUsageFilter::ShouldSkip(&secret), "filter removed");
     Check(normal.selected && !secret.selected, "checkbox state unchanged");
+
+    // Dynamic conversation_id offset extraction: `add [rcx + 0x60], r9` -> id at 0x68.
+    const uint8_t add_extra_code[] = {0x8B, 0x41, 0x58, 0x4C, 0x01, 0x49, 0x60, 0x48, 0x83, 0xC7, 0x90};
+    auto resolved_off = DiskUsageFilter::ResolveConversationIdOffset(add_extra_code, sizeof(add_extra_code));
+    Check(resolved_off == size_t{0x68}, "resolve shifted disk-usage conversation_id offset");
+    DiskUsageFilter::SetConversationIdOffset(*resolved_off);
+    ShiftedRow shifted_secret{};
+    shifted_secret.id.bx.ptr = id.bx.ptr;
+    shifted_secret.id.size = id.size;
+    shifted_secret.id.res = id.res;
+    {
+        const DiskUsageFilter filter({id.bx.ptr});
+        Check(DiskUsageFilter::ShouldSkip(&shifted_secret), "shifted conversation_id offset matched");
+    }
+    DiskUsageFilter::SetConversationIdOffset(DiskUsageFilter::kDefaultConversationIdOffset);
 }

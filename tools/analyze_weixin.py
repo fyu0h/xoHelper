@@ -147,6 +147,53 @@ def _find_latest_weixin_dll() -> str:
     return r"C:\Program Files\Tencent\Weixin\4.2.0.13\Weixin.dll"
 
 
+def _find_cstr_rvas(pe: PEFile, marker: bytes, exact: bool = False) -> list[int]:
+    rvas = []
+    pos = 0
+    while True:
+        idx = pe.data.find(marker, pos)
+        if idx == -1:
+            break
+        if exact:
+            at_head = idx == 0 or not (32 <= pe.data[idx - 1] < 127)
+            at_tail = idx + len(marker) < len(pe.data) and pe.data[idx + len(marker)] == 0
+            if at_head and at_tail:
+                rva = pe.file_off_to_rva(idx)
+                if rva and rva not in rvas:
+                    rvas.append(rva)
+        else:
+            s = idx
+            while s > 0 and 32 <= pe.data[s - 1] < 127:
+                s -= 1
+            rva = pe.file_off_to_rva(s)
+            if rva and rva not in rvas:
+                rvas.append(rva)
+        pos = idx + 1
+    return rvas
+
+
+def _resolve_xref_entry(pe: PEFile, xref_str: str, xref_tag: str) -> list[int]:
+    text = pe.get_section(".text")
+    marker_funcs = set()
+    for srva in _find_cstr_rvas(pe, xref_str.encode("utf-8"), exact=False):
+        for xr in pe.find_rip_xrefs(srva, text):
+            fn = pe.find_pdata_func(xr)
+            if fn:
+                marker_funcs.add(fn)
+    if not xref_tag:
+        return sorted(f[0] for f in marker_funcs)
+    sites = set()
+    for trva in _find_cstr_rvas(pe, xref_tag.encode("utf-8"), exact=True):
+        for xr in pe.find_rip_xrefs(trva, text):
+            fn = pe.find_pdata_func(xr)
+            if fn in marker_funcs:
+                win = pe.read_bytes_at_rva(xr, min(96, fn[1] - xr))
+                j = win.find(b"\x84\xC0\x0F\x84")
+                if j != -1:
+                    sites.add(xr + j + 2)
+    return sorted(sites)
+
+
 def check_patterns(dll_path: str, patterns_json: str) -> int:
     pe = PEFile(dll_path)
     with open(patterns_json, "r", encoding="utf-8") as f:
@@ -158,24 +205,41 @@ def check_patterns(dll_path: str, patterns_json: str) -> int:
     matched_any_profile = False
     print(f"Auditing {patterns_json} against {dll_path}\n")
     for prof in versions:
-        sv = _parse_ver(prof["start_version"])
-        ev = _parse_ver(prof["end_version"])
-        if dll_ver is not None and not (sv <= dll_ver <= ev):
-            print(f"=== Profile {prof['version']} ({prof['start_version']} .. {prof['end_version']}) [SKIP: version mismatch] ===")
+        sv = _parse_ver(prof["start_version"]) if prof.get("start_version") else None
+        ev = _parse_ver(prof["end_version"]) if prof.get("end_version") else None
+        end_disp = prof["end_version"] or "*"
+        if dll_ver is not None and ((sv and dll_ver < sv) or (ev and dll_ver > ev)):
+            print(f"=== Profile {prof['version']} ({prof['start_version']} .. {end_disp}) [SKIP: version mismatch] ===")
             continue
         matched_any_profile = True
-        print(f"=== Profile {prof['version']} ({prof['start_version']} .. {prof['end_version']}) ===")
+        print(f"=== Profile {prof['version']} ({prof['start_version']} .. {end_disp}) ===")
         for name, entry in prof["hooks"].items():
-            if not entry.get("enabled") or not entry.get("pattern"):
+            if not entry.get("enabled"):
                 print(f"  [SKIP] {name}")
                 continue
-            hits = pe.scan_pattern(entry["pattern"])
             offset = entry.get("offset", 0)
-            if len(hits) == 1:
-                print(f"  [PASS] {name:28s} -> RVA 0x{hits[0] + offset:X}")
+            pat = entry.get("pattern", "")
+            use_pdata = entry.get("resolve_func_start", False)
+            xref_str = entry.get("xref_string", "")
+            xref_tag = entry.get("xref_tag", "")
+            resolved = []
+            via = "pattern"
+            if pat:
+                raw_hits = pe.scan_pattern(pat)
+                if use_pdata:
+                    via = "body+.pdata"
+                    funcs = {pe.find_pdata_func(h)[0] for h in raw_hits if pe.find_pdata_func(h)}
+                    resolved = sorted(f + offset for f in funcs)
+                else:
+                    resolved = [h + offset for h in raw_hits]
+            if len(resolved) != 1 and xref_str:
+                via = "string-xref+branch" if xref_tag else "string-xref+.pdata"
+                resolved = _resolve_xref_entry(pe, xref_str, xref_tag)
+            if len(resolved) == 1:
+                print(f"  [PASS] {name:28s} -> RVA 0x{resolved[0]:X} ({via})")
             else:
                 all_ok = False
-                print(f"  [FAIL] {name:28s} -> {len(hits)} matches: {[hex(h + offset) for h in hits[:5]]}")
+                print(f"  [FAIL] {name:28s} -> {len(resolved)} matches ({via}): {[hex(h) for h in resolved[:5]]}")
     return 0 if (all_ok and matched_any_profile) else 1
 
 

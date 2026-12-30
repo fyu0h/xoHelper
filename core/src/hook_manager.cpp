@@ -69,6 +69,8 @@ NotifyNewMsgFn g_orig_notify_new_msg = nullptr;
 TrayMouseHoveredFn g_orig_tray_mouse_hovered = nullptr;
 TrayUnreadSetItemsFn g_orig_tray_unread_set_items = nullptr;
 TrayUnreadShowFn g_orig_tray_unread_show = nullptr;
+std::atomic<size_t> g_tray_rows_offset{tray_preview::kWindowRowsOffset};
+std::atomic<bool> g_tray_rows_offset_resolved{false};
 std::atomic<bool> g_tray_preview_ready{false};
 DiskUsageBuildFn g_orig_disk_usage_build = nullptr;
 DiskUsageAddAttachmentFn g_orig_disk_usage_add_attachment = nullptr;
@@ -99,8 +101,11 @@ std::mutex g_snapshot_mutex;
 SessionSnapshot g_session_snapshot;
 SessionRefresh g_session_refresh;
 std::atomic<uint64_t> g_refresh_epoch{0};
-size_t g_wxid_offset = 0x160;
-constexpr size_t kDisplayNameOffset = 0x2C0;
+constexpr size_t kDefaultWxidOffset = 0x160;
+constexpr size_t kDefaultDisplayNameDelta = 0x160;
+std::atomic<size_t> g_wxid_offset{kDefaultWxidOffset};
+std::atomic<size_t> g_display_name_offset{kDefaultWxidOffset + kDefaultDisplayNameDelta};
+std::atomic<bool> g_display_name_calibrated{false};
 
 std::mutex g_list_views_mutex;
 std::vector<void*> g_session_list_views;
@@ -212,6 +217,74 @@ std::string ReadSessionField(const void* item, size_t offset) {
     return std::string(buf, len);
 }
 
+bool LooksLikeInternalPathOrUrl(const std::string& s) {
+    return s.starts_with("http://") || s.starts_with("https://") ||
+           s.starts_with(":/") || (s.size() > 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/'));
+}
+
+void CalibrateDisplayNameOffsetIfNeeded(const RawSessionVector* src, size_t count) {
+    if (g_display_name_calibrated.load(std::memory_order_acquire) || count < 6) {
+        return;
+    }
+    const size_t wxid_off = g_wxid_offset.load(std::memory_order_acquire);
+    const size_t cur_disp_off = g_display_name_offset.load(std::memory_order_acquire);
+    const size_t sample_n = (std::min)(count, size_t{32});
+
+    size_t cur_distinct = 0;
+    for (size_t i = 0; i < sample_n; ++i) {
+        const void* ptr = src->first[i].ptr;
+        if (!ptr) continue;
+        const auto id = ReadSessionField(ptr, wxid_off);
+        const auto name = ReadSessionField(ptr, cur_disp_off);
+        if (!name.empty() && name != id && !LooksLikeInternalPathOrUrl(name)) {
+            ++cur_distinct;
+        }
+    }
+    if (cur_distinct > 0) {
+        g_display_name_calibrated.store(true, std::memory_order_release);
+        return;
+    }
+
+    // Fallback runtime calibration if SessionItem's display_name shifted independently of wxid.
+    const size_t scan_n = (std::min)(count, size_t{24});
+    size_t best_off = 0;
+    size_t best_score = 0;
+    for (size_t cand = 0x40; cand <= 0x500; cand += alignof(void*)) {
+        if (cand == wxid_off) continue;
+        size_t valid = 0;
+        size_t distinct = 0;
+        size_t non_ascii = 0;
+        for (size_t i = 0; i < scan_n; ++i) {
+            const void* ptr = src->first[i].ptr;
+            if (!ptr) continue;
+            const auto name = ReadSessionField(ptr, cand);
+            if (name.empty() || name.size() > 96 || LooksLikeInternalPathOrUrl(name)) continue;
+            ++valid;
+            const auto id = ReadSessionField(ptr, wxid_off);
+            if (name != id) {
+                ++distinct;
+                if (std::any_of(name.begin(), name.end(),
+                                [](unsigned char c) { return c >= 0x80; })) {
+                    ++non_ascii;
+                }
+            }
+        }
+        if (valid < scan_n / 3 || distinct < 2) continue;
+        const size_t score = distinct * 3 + non_ascii * 2 + valid;
+        if (score > best_score) {
+            best_score = score;
+            best_off = cand;
+        }
+    }
+    if (best_off != 0) {
+        g_display_name_offset.store(best_off, std::memory_order_release);
+        g_display_name_calibrated.store(true, std::memory_order_release);
+        std::ostringstream oss;
+        oss << "Auto-calibrated SessionItem display_name offset = 0x" << std::hex << best_off;
+        Logger::Instance().Info(oss.str());
+    }
+}
+
 void UpdateUnreadCounts(const RawSessionVector* src, const ShadowCacheEntry& entry) {
     int64_t unread_sum = 0;
     for (void* item : entry.hidden_ptrs) unread_sum += TryReadUnreadCountSafe(item);
@@ -244,6 +317,9 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     if (count > 50000) {
         return src;
     }
+    CalibrateDisplayNameOffsetIfNeeded(src, count);
+    const size_t wxid_off = g_wxid_offset.load(std::memory_order_acquire);
+    const size_t disp_off = g_display_name_offset.load(std::memory_order_acquire);
 
     // Handle one-shot find_friend query safely on WeChat's UI thread.
     {
@@ -264,12 +340,12 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
                 if (!it->ptr) continue;
                 size_t wxid_len = 0;
                 std::string wxid;
-                if (TryReadWxidSafe(it->ptr, g_wxid_offset, wxid_buf, sizeof(wxid_buf), &wxid_len)) {
+                if (TryReadWxidSafe(it->ptr, wxid_off, wxid_buf, sizeof(wxid_buf), &wxid_len)) {
                     wxid.assign(wxid_buf, wxid_len);
                 }
                 size_t disp_len = 0;
                 std::string disp;
-                if (TryReadWxidSafe(it->ptr, kDisplayNameOffset, disp_buf, sizeof(disp_buf), &disp_len)) {
+                if (TryReadWxidSafe(it->ptr, disp_off, disp_buf, sizeof(disp_buf), &disp_len)) {
                     disp.assign(disp_buf, disp_len);
                 }
 
@@ -385,8 +461,8 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
     snapshot.index.reserve(limit);
     bool missing_name = false;
     for (const RawSharedPtr* it = src->first; it != src->last; ++it) {
-        const auto id = ReadSessionField(it->ptr, g_wxid_offset);
-        const auto name = ReadSessionField(it->ptr, kDisplayNameOffset);
+        const auto id = ReadSessionField(it->ptr, wxid_off);
+        const auto name = ReadSessionField(it->ptr, disp_off);
         const bool by_id = selected.contains(id);
         const bool by_name = !name.empty() && selected.contains(name);
         snapshot.Add(id, name, by_id || by_name);
@@ -441,21 +517,26 @@ RawSessionVector* FilterSessionVector(RawSessionVector* src) {
 }
 
 std::atomic<size_t> g_vm_inner_offset{0xF8};
+std::atomic<size_t> g_vm_selected_item_offset{0x58};
 
 bool IsCurrentSelectedChatSecret(void* vm) {
     if (!vm) return false;
     void* inner = nullptr;
     if (!TryReadPtrSafe(vm, g_vm_inner_offset.load(std::memory_order_acquire), &inner)) return false;
     void* selected_item = nullptr;
-    if (!TryReadPtrSafe(inner, 0x58, &selected_item)) return false;
+    if (!TryReadPtrSafe(inner, g_vm_selected_item_offset.load(std::memory_order_acquire), &selected_item)) {
+        return false;
+    }
 
     auto& state = SecretState::Instance();
     char buf[256]{};
     size_t len = 0;
-    if (TryReadWxidSafe(selected_item, g_wxid_offset, buf, sizeof(buf), &len)) {
+    const size_t wxid_off = g_wxid_offset.load(std::memory_order_acquire);
+    const size_t disp_off = g_display_name_offset.load(std::memory_order_acquire);
+    if (TryReadWxidSafe(selected_item, wxid_off, buf, sizeof(buf), &len)) {
         if (state.IsSecretFriend(std::string(buf, len))) return true;
     }
-    if (TryReadWxidSafe(selected_item, kDisplayNameOffset, buf, sizeof(buf), &len)) {
+    if (TryReadWxidSafe(selected_item, disp_off, buf, sizeof(buf), &len)) {
         if (state.IsSecretFriend(std::string(buf, len))) return true;
     }
     return false;
@@ -784,7 +865,7 @@ void __fastcall DetourTrayUnreadShow(void* window, const void* anchor) {
     const auto hidden = GetHiddenConversationIds(HiddenSurface::Tray);
     if (!hidden.empty() &&
         (!g_tray_preview_ready.load(std::memory_order_acquire) ||
-         !tray_preview::CanShow(window, hidden))) {
+         !tray_preview::CanShow(window, hidden, g_tray_rows_offset.load(std::memory_order_acquire)))) {
         return;
     }
     if (g_orig_tray_unread_show) g_orig_tray_unread_show(window, anchor);
@@ -1009,30 +1090,39 @@ bool IsSearchItemSecret(const void* search_item, const std::vector<std::string>&
     return false;
 }
 
+std::atomic<size_t> g_search_expanded_off{0x08};
+std::atomic<size_t> g_search_collapse_off{0x0C};
+std::atomic<size_t> g_search_header_off{0x38};
+std::atomic<size_t> g_search_more_off{0x39};
+std::atomic<size_t> g_search_vec_off{0x48};
+std::atomic<size_t> g_search_ensure_slot{5};
+
 bool TryGetSearchSectionRawCountAndEnsureLoaded(void* section, int max_ensure,
                                                 int& out_raw_count,
                                                 RawSessionVector& out_items) {
     out_raw_count = 0;
     out_items = {nullptr, nullptr, nullptr};
     if (!section) return false;
+    const size_t vec_off = g_search_vec_off.load(std::memory_order_acquire);
+    const size_t ensure_slot = g_search_ensure_slot.load(std::memory_order_acquire);
     __try {
         using VtableCountFn = int(__fastcall*)(void*);
         using VtableEnsureFn = void(__fastcall*)(void*, int);
         auto** vtbl = *reinterpret_cast<void***>(section);
-        if (!vtbl || !vtbl[0] || !vtbl[5]) return false;
+        if (!vtbl || !vtbl[0] || !vtbl[ensure_slot]) return false;
         int raw_count = reinterpret_cast<VtableCountFn>(vtbl[0])(section);
         if (raw_count <= 0) {
             out_raw_count = raw_count;
             return true;
         }
-        auto* vec = reinterpret_cast<RawSessionVector*>(reinterpret_cast<uint8_t*>(section) + 0x48);
+        auto* vec = reinterpret_cast<RawSessionVector*>(reinterpret_cast<uint8_t*>(section) + vec_off);
         size_t loaded = (vec->first && vec->last && vec->last >= vec->first)
                             ? static_cast<size_t>(vec->last - vec->first)
                             : 0;
         int want = (raw_count < max_ensure) ? raw_count : max_ensure;
         if (loaded < static_cast<size_t>(want) && want > 0) {
-            reinterpret_cast<VtableEnsureFn>(vtbl[5])(section, want - 1);
-            vec = reinterpret_cast<RawSessionVector*>(reinterpret_cast<uint8_t*>(section) + 0x48);
+            reinterpret_cast<VtableEnsureFn>(vtbl[ensure_slot])(section, want - 1);
+            vec = reinterpret_cast<RawSessionVector*>(reinterpret_cast<uint8_t*>(section) + vec_off);
         }
         out_raw_count = raw_count;
         out_items = *vec;
@@ -1044,8 +1134,9 @@ bool TryGetSearchSectionRawCountAndEnsureLoaded(void* section, int max_ensure,
 
 std::vector<int> BuildFilteredSearchIndices(void* section) {
     const uint8_t* base = reinterpret_cast<const uint8_t*>(section);
-    const uint8_t expanded = base[0x08];
-    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(base + 0x0C);
+    const uint8_t expanded = base[g_search_expanded_off.load(std::memory_order_acquire)];
+    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(
+        base + g_search_collapse_off.load(std::memory_order_acquire));
     const auto secrets = SecretState::Instance().GetSecretFriends();
     const uint64_t rev = SecretState::Instance().GetRevision();
 
@@ -1110,10 +1201,11 @@ int __fastcall DetourSearchSectionVisibleCount(void* section) {
     t_in_search_hook = false;
 
     const uint8_t* base = reinterpret_cast<const uint8_t*>(section);
-    const uint8_t expanded = base[0x08];
-    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(base + 0x0C);
-    const uint8_t has_header = base[0x38];
-    const uint8_t has_more = base[0x39];
+    const uint8_t expanded = base[g_search_expanded_off.load(std::memory_order_acquire)];
+    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(
+        base + g_search_collapse_off.load(std::memory_order_acquire));
+    const uint8_t has_header = base[g_search_header_off.load(std::memory_order_acquire)];
+    const uint8_t has_more = base[g_search_more_off.load(std::memory_order_acquire)];
 
     uint32_t count = static_cast<uint32_t>(filtered.size());
     uint32_t shown = count;
@@ -1134,10 +1226,11 @@ void* __fastcall DetourSearchSectionGetItemAt(void* section, void* out_sp, int i
     }
 
     const uint8_t* base = reinterpret_cast<const uint8_t*>(section);
-    const uint8_t expanded = base[0x08];
-    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(base + 0x0C);
-    const uint8_t has_header = base[0x38];
-    const uint8_t has_more = base[0x39];
+    const uint8_t expanded = base[g_search_expanded_off.load(std::memory_order_acquire)];
+    const uint32_t collapse_limit = *reinterpret_cast<const uint32_t*>(
+        base + g_search_collapse_off.load(std::memory_order_acquire));
+    const uint8_t has_header = base[g_search_header_off.load(std::memory_order_acquire)];
+    const uint8_t has_more = base[g_search_more_off.load(std::memory_order_acquire)];
 
     if (index == 0 && has_header == 1) {
         return g_orig_search_get_item_at(section, out_sp, index);
@@ -1287,6 +1380,154 @@ void HookManager::SetAntiRevokeEnabled(bool enabled) {
     Logger::Instance().Info(std::string("In-memory anti-revoke -> ") + (enabled ? "ENABLED" : "DISABLED"));
 }
 
+void ExtractVmInnerOffsetFromByKey(const uint8_t* code, size_t len) {
+    for (size_t i = 0; i + 7 <= len; ++i) {
+        if (code[i] == 0x48 && code[i + 1] == 0x8B && code[i + 2] == 0x89) {
+            uint32_t disp = 0;
+            std::memcpy(&disp, code + i + 3, sizeof(disp));
+            if (disp >= 0x80 && disp <= 0x400 && (disp % alignof(void*)) == 0) {
+                g_vm_inner_offset.store(disp, std::memory_order_release);
+                return;
+            }
+        }
+    }
+}
+
+void ExtractOffsetsFromSetCurrentChat(HMODULE module, uintptr_t func_addr, size_t func_len) {
+    const auto* code = reinterpret_cast<const uint8_t*>(func_addr);
+    const size_t scan_len = (std::min)(func_len, size_t{0x180});
+
+    const auto* base = reinterpret_cast<const uint8_t*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const uintptr_t mod_begin = reinterpret_cast<uintptr_t>(base);
+    const uintptr_t mod_end = mod_begin + nt->OptionalHeader.SizeOfImage;
+
+    bool got_vm = false;
+    bool got_wxid = false;
+    for (size_t i = 0; i + 11 <= scan_len; ++i) {
+        if (!got_vm && code[i] == 0x48 && code[i + 1] == 0x8B && code[i + 2] == 0x81) {
+            uint32_t inner = 0;
+            std::memcpy(&inner, code + i + 3, sizeof(inner));
+            if (inner >= 0x80 && inner <= 0x400 && (inner % alignof(void*)) == 0) {
+                if (code[i + 7] == 0x48 && code[i + 8] == 0x8B && code[i + 9] == 0x40) {
+                    const uint8_t sel = code[i + 10];
+                    if (sel >= 0x10 && (sel % alignof(void*)) == 0) {
+                        g_vm_inner_offset.store(inner, std::memory_order_release);
+                        g_vm_selected_item_offset.store(sel, std::memory_order_release);
+                        got_vm = true;
+                    }
+                } else if (i + 14 <= scan_len &&
+                           code[i + 7] == 0x48 && code[i + 8] == 0x8B && code[i + 9] == 0x80) {
+                    uint32_t sel32 = 0;
+                    std::memcpy(&sel32, code + i + 10, sizeof(sel32));
+                    if (sel32 >= 0x10 && sel32 <= 0x400 && (sel32 % alignof(void*)) == 0) {
+                        g_vm_inner_offset.store(inner, std::memory_order_release);
+                        g_vm_selected_item_offset.store(sel32, std::memory_order_release);
+                        got_vm = true;
+                    }
+                }
+            }
+        }
+        if (!got_wxid && code[i] == 0x48 && code[i + 1] == 0x89 &&
+            code[i + 2] == 0xF9 && code[i + 3] == 0xE8) {
+            int32_t rel = 0;
+            std::memcpy(&rel, code + i + 4, sizeof(rel));
+            const uintptr_t callee = static_cast<uintptr_t>(
+                static_cast<intptr_t>(func_addr + i + 8) + rel);
+            if (callee >= mod_begin && callee + 16 < mod_end) {
+                const auto* cb = reinterpret_cast<const uint8_t*>(callee);
+                uint32_t wxid_off = 0;
+                if (cb[0] == 0x48 && cb[1] == 0x8D && cb[2] == 0x81 && cb[7] == 0xC3) {
+                    std::memcpy(&wxid_off, cb + 3, sizeof(wxid_off));
+                } else if (cb[0] == 0x48 && cb[1] == 0x83 && cb[2] == 0xEC &&
+                           cb[4] == 0x48 && cb[5] == 0x81 && cb[6] == 0xC1) {
+                    std::memcpy(&wxid_off, cb + 7, sizeof(wxid_off));
+                }
+                if (wxid_off >= 0x40 && wxid_off <= 0x600 && (wxid_off % alignof(void*)) == 0) {
+                    g_wxid_offset.store(wxid_off, std::memory_order_release);
+                    g_display_name_offset.store(wxid_off + kDefaultDisplayNameDelta,
+                                                std::memory_order_release);
+                    g_display_name_calibrated.store(false, std::memory_order_release);
+                    got_wxid = true;
+                }
+            }
+        }
+    }
+    if (got_vm || got_wxid) {
+        std::ostringstream oss;
+        oss << "Auto-resolved VM/Session offsets: vm_inner=0x" << std::hex
+            << g_vm_inner_offset.load(std::memory_order_acquire)
+            << " selected_item=0x" << g_vm_selected_item_offset.load(std::memory_order_acquire)
+            << " wxid=0x" << g_wxid_offset.load(std::memory_order_acquire)
+            << " display_name=0x" << g_display_name_offset.load(std::memory_order_acquire);
+        Logger::Instance().Info(oss.str());
+    }
+}
+
+void ExtractSearchVisibleCountOffsets(const uint8_t* code, size_t len) {
+    for (size_t i = 0; i + 4 <= len; ++i) {
+        if (code[i] == 0x0F && code[i + 1] == 0xB6 && code[i + 2] == 0x59 &&
+            code[i + 3] >= 4 && code[i + 3] <= 0x40) {
+            g_search_expanded_off.store(code[i + 3], std::memory_order_release);
+        } else if (code[i] == 0x8B && code[i + 1] == 0x4E &&
+                   code[i + 2] >= 8 && code[i + 2] <= 0x48 && (code[i + 2] % 4) == 0) {
+            g_search_collapse_off.store(code[i + 2], std::memory_order_release);
+        } else if (code[i] == 0x22 && code[i + 1] == 0x4E &&
+                   code[i + 2] >= 0x10 && code[i + 2] <= 0x80) {
+            g_search_header_off.store(code[i + 2], std::memory_order_release);
+        } else if (code[i] == 0x80 && code[i + 1] == 0x7E && code[i + 3] == 0x01 &&
+                   code[i + 2] >= 0x10 && code[i + 2] <= 0x80) {
+            g_search_more_off.store(code[i + 2], std::memory_order_release);
+        }
+    }
+}
+
+void ExtractSearchGetItemOffsets(const uint8_t* code, size_t len) {
+    for (size_t i = 0; i + 8 <= len; ++i) {
+        if (code[i] == 0x48 && code[i + 1] == 0x8B && code[i + 2] == 0x47 &&
+            code[i + 4] == 0x48 && code[i + 5] == 0x8B && code[i + 6] == 0x4F &&
+            code[i + 7] == code[i + 3] + 8 &&
+            code[i + 3] >= 0x20 && code[i + 3] <= 0xC0 && (code[i + 3] % 8) == 0) {
+            g_search_vec_off.store(code[i + 3], std::memory_order_release);
+        } else if (code[i] == 0xFF && code[i + 1] == 0x50 &&
+                   code[i + 2] >= 8 && code[i + 2] <= 0x80 && (code[i + 2] % 8) == 0) {
+            g_search_ensure_slot.store(code[i + 2] / 8, std::memory_order_release);
+        }
+    }
+}
+
+std::optional<uintptr_t> ResolveTrayUnreadShowFromSetItems(HMODULE module, uintptr_t set_items_addr) {
+    uintptr_t unique_show = 0;
+    for (const auto& cs : PatternScanner::FindDirectCallers(module, set_items_addr)) {
+        auto caller_fn = PatternScanner::FindEnclosingFunction(module, cs.call_addr);
+        if (!caller_fn) continue;
+        const uintptr_t scan_start = cs.call_addr + 5;
+        const size_t window = (std::min)(size_t{48}, static_cast<size_t>(caller_fn->end - scan_start));
+        const auto* code = reinterpret_cast<const uint8_t*>(scan_start);
+        for (size_t i = 0; i + 5 <= window; ++i) {
+            if (code[i] != 0xE8) continue;
+            int32_t rel = 0;
+            std::memcpy(&rel, code + i + 1, sizeof(rel));
+            const uintptr_t dest = static_cast<uintptr_t>(
+                static_cast<intptr_t>(scan_start + i + 5) + rel);
+            if (dest == set_items_addr) continue;
+            auto dest_fn = PatternScanner::FindEnclosingFunction(module, dest);
+            if (!dest_fn || dest_fn->begin != dest) continue;
+            const uintptr_t dist = (dest > set_items_addr) ? (dest - set_items_addr) : (set_items_addr - dest);
+            if (dist <= 0x10000) {
+                if (unique_show == 0) {
+                    unique_show = dest;
+                } else if (unique_show != dest) {
+                    return std::nullopt;
+                }
+                break;
+            }
+        }
+    }
+    return unique_show != 0 ? std::optional<uintptr_t>(unique_show) : std::nullopt;
+}
+
 bool HookManager::Initialize(const std::string& patterns_json_path) {
     weixin_module_ = GetModuleHandleW(kTargetModuleName);
     if (!weixin_module_) {
@@ -1310,199 +1551,222 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
     }
     mh_initialized_ = true;
 
+    const auto install_hook = [this](const std::string& name, uintptr_t address,
+                                     size_t cfg_wxid_off, const char* via) {
+        auto existing = hooks_.find(name);
+        if (existing != hooks_.end() && existing->second.active) return true;
+
+        ResolvedHook rh;
+        rh.name = name;
+        rh.address = address;
+        std::ostringstream hoss;
+        hoss << "Resolved hook [" << name << "] via " << via << " at 0x" << std::hex << rh.address
+             << " (RVA 0x" << (rh.address - reinterpret_cast<uintptr_t>(weixin_module_)) << ")";
+        Logger::Instance().Info(hoss.str());
+
+        void* target = reinterpret_cast<void*>(rh.address);
+        const auto fn_bounds = PatternScanner::FindEnclosingFunction(weixin_module_, rh.address);
+        const size_t fn_len = (fn_bounds && fn_bounds->begin == rh.address) ? fn_bounds->size() : 128;
+
+        auto install = [target]<typename Fn>(Fn detour, Fn* original) {
+            return MH_CreateHook(target, reinterpret_cast<void*>(detour),
+                                 reinterpret_cast<void**>(original)) == MH_OK &&
+                   MH_EnableHook(target) == MH_OK;
+        };
+
+        if (name == "session_list_filter") {
+            if (cfg_wxid_off != kDefaultWxidOffset) {
+                g_wxid_offset.store(cfg_wxid_off, std::memory_order_release);
+            }
+            rh.active = install(&DetourGetSessionVector, &g_orig_get_session_vector);
+        } else if (name == "session_list_by_key_filter") {
+            if (cfg_wxid_off != kDefaultWxidOffset) {
+                g_wxid_offset.store(cfg_wxid_off, std::memory_order_release);
+            }
+            ExtractVmInnerOffsetFromByKey(reinterpret_cast<const uint8_t*>(target), fn_len);
+            rh.active = install(&DetourGetSessionVectorByKey, &g_orig_get_session_vector_by_key);
+        } else if (name == "session_list_create_cell") {
+            rh.active = install(&DetourCreateCell, &g_orig_create_cell);
+        } else if (name == "virtual_list_reload") {
+            g_virtual_list_reload = reinterpret_cast<VirtualListReloadFn>(target);
+            rh.active = true;
+        } else if (name == "chat_clear_current") {
+            ExtractOffsetsFromSetCurrentChat(weixin_module_, rh.address, fn_len);
+            g_set_current_chat = reinterpret_cast<SetCurrentChatFn>(target);
+            rh.active = true;
+        } else if (name == "anti_revoke_1" || name == "anti_revoke_2") {
+            MemoryPatchSite site;
+            site.address = rh.address;
+            std::memcpy(site.orig, reinterpret_cast<const void*>(rh.address), 2);
+            if (site.orig[0] == 0x0F && site.orig[1] == 0x84) {
+                std::lock_guard<std::mutex> plk(g_patch_mutex);
+                const bool dup = std::any_of(g_anti_revoke_sites.begin(), g_anti_revoke_sites.end(),
+                    [&](const MemoryPatchSite& s) { return s.address == site.address; });
+                if (!dup) g_anti_revoke_sites.push_back(site);
+                rh.active = true;
+            } else {
+                Logger::Instance().Warn("Unexpected opcode at anti-revoke site: " + name);
+            }
+        } else if (name == "search_result_filter") {
+            ExtractSearchVisibleCountOffsets(reinterpret_cast<const uint8_t*>(target), fn_len);
+            rh.active = install(&DetourSearchSectionVisibleCount, &g_orig_search_visible_count);
+        } else if (name == "search_result_get_item") {
+            ExtractSearchGetItemOffsets(reinterpret_cast<const uint8_t*>(target), fn_len);
+            rh.active = install(&DetourSearchSectionGetItemAt, &g_orig_search_get_item_at);
+        } else if (name == "voip_ui_show_call") {
+            rh.active = install(&DetourVoipShowCall, &g_orig_voip_show_call);
+        } else if (name == "notify_sound_play") {
+            rh.active = install(&DetourNotifySoundPlay, &g_orig_notify_sound_play);
+        } else if (name == "notify_new_msg") {
+            rh.active = install(&DetourNotifyNewMsg, &g_orig_notify_new_msg);
+        } else if (name == "tray_mouse_hovered") {
+            rh.active = install(&DetourTrayMouseHovered, &g_orig_tray_mouse_hovered);
+        } else if (name == "tray_unread_set_items") {
+            auto rows_off = tray_preview::ResolveRowsOffset(
+                reinterpret_cast<const uint8_t*>(target), fn_len);
+            if (rows_off) {
+                g_tray_rows_offset.store(*rows_off, std::memory_order_release);
+                g_tray_rows_offset_resolved.store(true, std::memory_order_release);
+                std::ostringstream ross;
+                ross << "Resolved UnreadMessageHoverWindow rows offset = 0x"
+                     << std::hex << *rows_off;
+                Logger::Instance().Info(ross.str());
+                rh.active = install(&DetourTrayUnreadSetItems, &g_orig_tray_unread_set_items);
+            } else {
+                Logger::Instance().Warn("Could not resolve UnreadMessageHoverWindow rows offset.");
+            }
+        } else if (name == "tray_unread_show") {
+            rh.active = install(&DetourTrayUnreadShow, &g_orig_tray_unread_show);
+        } else if (name == "disk_usage_build") {
+            rh.active = install(&DetourDiskUsageBuild, &g_orig_disk_usage_build);
+        } else if (name == "disk_usage_add_attachment") {
+            if (auto off = DiskUsageFilter::ResolveConversationIdOffset(
+                    reinterpret_cast<const uint8_t*>(target), fn_len)) {
+                DiskUsageFilter::SetConversationIdOffset(*off);
+            }
+            rh.active = install(&DetourDiskUsageAddAttachment, &g_orig_disk_usage_add_attachment);
+        } else if (name == "disk_usage_add_extra") {
+            if (auto off = DiskUsageFilter::ResolveConversationIdOffset(
+                    reinterpret_cast<const uint8_t*>(target), fn_len)) {
+                DiskUsageFilter::SetConversationIdOffset(*off);
+            }
+            rh.active = install(&DetourDiskUsageAddExtra, &g_orig_disk_usage_add_extra);
+        } else if (name == "voip_tray_show") {
+            rh.active = install(&DetourVoipTrayShow, &g_orig_voip_tray_show);
+        } else if (name == "voip_ringtone_play") {
+            rh.active = install(&DetourVoipRingtonePlay, &g_orig_voip_ringtone_play);
+        }
+
+        hooks_[name] = rh;
+        return rh.active;
+    };
+
     auto db = PatternDatabase::LoadFromFile(patterns_json_path);
     if (!db) {
-        Logger::Instance().Warn("Could not load patterns.json from " + patterns_json_path);
-        return true;
-    }
+        Logger::Instance().Warn("Could not load patterns.json from " + patterns_json_path +
+                                "; falling back to structural auto-discovery.");
+    } else {
+        // Evaluate newest matching profile(s) first so open-ended adaptive profiles cover new versions.
+        for (auto it = db->versions.rbegin(); it != db->versions.rend(); ++it) {
+            const auto& prof = *it;
+            const FileVersion start_v = FileVersion::Parse(prof.start_version);
+            const FileVersion end_v = FileVersion::Parse(prof.end_version);
+            const bool matches_ver = (prof.start_version.empty() || weixin_version_ >= start_v) &&
+                                     (prof.end_version.empty() || weixin_version_ <= end_v);
+            if (!matches_ver) continue;
 
-    for (const auto& prof : db->versions) {
-        FileVersion start_v = FileVersion::Parse(prof.start_version);
-        FileVersion end_v = FileVersion::Parse(prof.end_version);
-        bool matches_ver = (weixin_version_ >= start_v) &&
-                           (prof.end_version.empty() || weixin_version_ <= end_v);
-        if (!matches_ver) {
-            continue;
-        }
-        Logger::Instance().Info("Matched pattern profile: " + prof.version);
-        for (const auto& [name, entry] : prof.hooks) {
-            ResolvedHook rh;
-            rh.name = name;
-            if (entry.enabled && !entry.pattern.empty()) {
-                auto found = PatternScanner::FindUnique(weixin_module_, entry.pattern);
-                if (found) {
-                    rh.address = static_cast<uintptr_t>(static_cast<int64_t>(*found) + entry.offset);
-                    std::ostringstream hoss;
-                    hoss << "Resolved hook [" << name << "] at 0x" << std::hex << rh.address
-                         << " (RVA 0x" << (rh.address - reinterpret_cast<uintptr_t>(weixin_module_)) << ")";
-                    Logger::Instance().Info(hoss.str());
+            Logger::Instance().Info("Matched pattern profile: " + prof.version);
+            for (const auto& [name, entry] : prof.hooks) {
+                if (!entry.enabled) {
+                    if (!hooks_.contains(name)) hooks_[name] = {name, 0, false};
+                    continue;
+                }
+                if (auto cur = hooks_.find(name); cur != hooks_.end() && cur->second.active) {
+                    continue;
+                }
 
-                    void* target = reinterpret_cast<void*>(rh.address);
-                    auto install = [target]<typename Fn>(Fn detour, Fn* original) {
-                        return MH_CreateHook(target, reinterpret_cast<void*>(detour),
-                                             reinterpret_cast<void**>(original)) == MH_OK &&
-                               MH_EnableHook(target) == MH_OK;
-                    };
-                    if (name == "session_list_filter") {
-                        g_wxid_offset = entry.wxid_offset;
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourGetSessionVector),
-                                          reinterpret_cast<void**>(&g_orig_get_session_vector)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled session_list_filter hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable session_list_filter hook.");
-                        }
-                    } else if (name == "session_list_by_key_filter") {
-                        g_wxid_offset = entry.wxid_offset;
-                        const auto* bytes = reinterpret_cast<const uint8_t*>(target);
-                        if (bytes[22] == 0x48 && bytes[23] == 0x8B && bytes[24] == 0x89) {
-                            uint32_t disp = 0;
-                            std::memcpy(&disp, bytes + 25, sizeof(disp));
-                            if (disp >= 0x80 && disp <= 0x400) {
-                                g_vm_inner_offset.store(disp, std::memory_order_release);
-                            }
-                        }
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourGetSessionVectorByKey),
-                                          reinterpret_cast<void**>(&g_orig_get_session_vector_by_key)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled session_list_by_key_filter hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable session_list_by_key_filter hook.");
-                        }
-                    } else if (name == "session_list_create_cell") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourCreateCell),
-                                          reinterpret_cast<void**>(&g_orig_create_cell)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled session_list_create_cell hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable session_list_create_cell hook.");
-                        }
-                    } else if (name == "virtual_list_reload") {
-                        g_virtual_list_reload = reinterpret_cast<VirtualListReloadFn>(target);
-                        rh.active = true;
-                        Logger::Instance().Info("Resolved virtual_list_reload function successfully.");
-                    } else if (name == "chat_clear_current") {
-                        g_set_current_chat = reinterpret_cast<SetCurrentChatFn>(target);
-                        rh.active = true;
-                        Logger::Instance().Info("Resolved chat_clear_current function successfully.");
-                    } else if (name == "anti_revoke_1" || name == "anti_revoke_2") {
-                        MemoryPatchSite site;
-                        site.address = rh.address;
-                        std::memcpy(site.orig, reinterpret_cast<const void*>(rh.address), 2);
-                        if (site.orig[0] == 0x0F && site.orig[1] == 0x84) {
-                            std::lock_guard<std::mutex> plk(g_patch_mutex);
-                            g_anti_revoke_sites.push_back(site);
-                            rh.active = true;
-                            Logger::Instance().Info("Registered in-memory anti-revoke site: " + name);
-                        } else {
-                            Logger::Instance().Warn("Unexpected opcode at anti-revoke site: " + name);
-                        }
-                    } else if (name == "search_result_filter") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourSearchSectionVisibleCount),
-                                          reinterpret_cast<void**>(&g_orig_search_visible_count)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled search_result_filter hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable search_result_filter hook.");
-                        }
-                    } else if (name == "search_result_get_item") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourSearchSectionGetItemAt),
-                                          reinterpret_cast<void**>(&g_orig_search_get_item_at)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled search_result_get_item hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable search_result_get_item hook.");
-                        }
-                    } else if (name == "voip_ui_show_call") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipShowCall),
-                                          reinterpret_cast<void**>(&g_orig_voip_show_call)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled voip_ui_show_call hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable voip_ui_show_call hook.");
-                        }
-                    } else if (name == "notify_sound_play") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourNotifySoundPlay),
-                                          reinterpret_cast<void**>(&g_orig_notify_sound_play)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled notify_sound_play hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable notify_sound_play hook.");
-                        }
-                    } else if (name == "notify_new_msg") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourNotifyNewMsg),
-                                          reinterpret_cast<void**>(&g_orig_notify_new_msg)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled notify_new_msg hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable notify_new_msg hook.");
-                        }
-                    } else if (name == "tray_mouse_hovered") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourTrayMouseHovered),
-                                          reinterpret_cast<void**>(&g_orig_tray_mouse_hovered)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled tray_mouse_hovered hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable tray_mouse_hovered hook.");
-                        }
-                    } else if (name == "tray_unread_set_items") {
-                        rh.active = install(&DetourTrayUnreadSetItems, &g_orig_tray_unread_set_items);
-                    } else if (name == "tray_unread_show") {
-                        rh.active = install(&DetourTrayUnreadShow, &g_orig_tray_unread_show);
-                    } else if (name == "disk_usage_build") {
-                        rh.active = install(&DetourDiskUsageBuild, &g_orig_disk_usage_build);
-                    } else if (name == "disk_usage_add_attachment") {
-                        rh.active = install(&DetourDiskUsageAddAttachment, &g_orig_disk_usage_add_attachment);
-                    } else if (name == "disk_usage_add_extra") {
-                        rh.active = install(&DetourDiskUsageAddExtra, &g_orig_disk_usage_add_extra);
-                    } else if (name == "voip_tray_show") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipTrayShow),
-                                          reinterpret_cast<void**>(&g_orig_voip_tray_show)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled voip_tray_show hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable voip_tray_show hook.");
-                        }
-                    } else if (name == "voip_ringtone_play") {
-                        if (MH_CreateHook(target, reinterpret_cast<void*>(&DetourVoipRingtonePlay),
-                                          reinterpret_cast<void**>(&g_orig_voip_ringtone_play)) == MH_OK &&
-                            MH_EnableHook(target) == MH_OK) {
-                            rh.active = true;
-                            Logger::Instance().Info("Enabled voip_ringtone_play hook successfully.");
-                        } else {
-                            Logger::Instance().Error("Failed to create/enable voip_ringtone_play hook.");
-                        }
+                std::optional<uintptr_t> resolved;
+                const char* method = "pattern";
+                if (!entry.pattern.empty()) {
+                    auto found = entry.resolve_func_start
+                        ? PatternScanner::FindUniqueFunction(weixin_module_, entry.pattern)
+                        : PatternScanner::FindUnique(weixin_module_, entry.pattern);
+                    if (found) {
+                        resolved = static_cast<uintptr_t>(static_cast<int64_t>(*found) + entry.offset);
+                        method = entry.resolve_func_start ? "body+.pdata" : "pattern";
                     }
-                } else {
-                    Logger::Instance().Warn("Pattern not uniquely matched for hook: " + name);
+                }
+                if (!resolved && !entry.xref_string.empty()) {
+                    if (!entry.xref_tag.empty()) {
+                        resolved = PatternScanner::ResolveAntiRevokeByStrings(
+                            weixin_module_, entry.xref_string, entry.xref_tag);
+                        method = "string-xref+branch";
+                    } else {
+                        resolved = PatternScanner::FindUniqueFunctionByString(
+                            weixin_module_, entry.xref_string);
+                        method = "string-xref+.pdata";
+                    }
+                }
+
+                if (resolved) {
+                    install_hook(name, *resolved, entry.wxid_offset, method);
+                } else if (!hooks_.contains(name)) {
+                    hooks_[name] = {name, 0, false};
                 }
             }
-            hooks_[name] = rh;
         }
-        break;
     }
 
     const auto active = [this](const char* name) {
         auto it = hooks_.find(name);
         return it != hooks_.end() && it->second.active;
     };
+
+    // Structural / call-graph / Qt MetaObject auto-discovery fallbacks for zero-maintenance upgrades.
+    const auto try_fallback = [&](const char* name, std::optional<uintptr_t> addr, const char* via) {
+        if (!active(name) && addr) {
+            install_hook(name, *addr, kDefaultWxidOffset, via);
+        }
+    };
+    try_fallback("session_list_create_cell",
+                 PatternScanner::FindUniqueFunctionByString(weixin_module_, "kStickyFolder"),
+                 "fallback:string(kStickyFolder)");
+    try_fallback("disk_usage_build",
+                 PatternScanner::FindUniqueFunctionByString(weixin_module_, "DiskUsage-GenData"),
+                 "fallback:string(DiskUsage-GenData)");
+    try_fallback("anti_revoke_1",
+                 PatternScanner::ResolveAntiRevokeByStrings(weixin_module_, "weixin://revoke_edit_click", "revokemsg"),
+                 "fallback:string-xref(revoke_edit_click)");
+    try_fallback("anti_revoke_2",
+                 PatternScanner::ResolveAntiRevokeByStrings(weixin_module_, "revoke_climsgid", "revokemsg"),
+                 "fallback:string-xref(revoke_climsgid)");
+    if (active("notify_sound_play") && !active("notify_new_msg")) {
+        try_fallback("notify_new_msg",
+                     PatternScanner::FindUniqueCallerFunction(weixin_module_, hooks_["notify_sound_play"].address),
+                     "fallback:caller(notify_sound_play)");
+    }
+    try_fallback("tray_mouse_hovered",
+                 PatternScanner::ResolveQtSlotFunction(weixin_module_, "mmui::MessageNotificationUIService", "TrayMouseHovered"),
+                 "fallback:qt-metacall(TrayMouseHovered)");
+    if (active("tray_unread_set_items") && !active("tray_unread_show")) {
+        try_fallback("tray_unread_show",
+                     ResolveTrayUnreadShowFromSetItems(weixin_module_, hooks_["tray_unread_set_items"].address),
+                     "fallback:call-pair(tray_unread_set_items)");
+    }
+
+    for (const auto& [name, rh] : hooks_) {
+        if (!rh.active) {
+            Logger::Instance().Warn("Hook unavailable after all adaptive strategies: " + name);
+        }
+    }
     if (active("disk_usage_build") && active("disk_usage_add_attachment") && active("disk_usage_add_extra")) {
         g_disk_usage_ready.store(true, std::memory_order_release);
         Logger::Instance().Info("Enabled disk-usage conversation filtering.");
     } else {
         Logger::Instance().Warn("Disk-usage conversation filtering unavailable for this version.");
     }
-    if (active("tray_unread_set_items") && active("tray_unread_show")) {
+    if (active("tray_unread_set_items") && active("tray_unread_show") &&
+        g_tray_rows_offset_resolved.load(std::memory_order_acquire)) {
         g_tray_preview_ready.store(true, std::memory_order_release);
         Logger::Instance().Info("Enabled per-conversation tray preview filtering.");
     } else if (active("tray_mouse_hovered") || active("tray_unread_show")) {
@@ -1545,7 +1809,22 @@ bool HookManager::Initialize(const std::string& patterns_json_path) {
 
 void HookManager::Shutdown() {
     g_tray_preview_ready.store(false, std::memory_order_release);
+    g_tray_rows_offset_resolved.store(false, std::memory_order_release);
+    g_tray_rows_offset.store(tray_preview::kWindowRowsOffset, std::memory_order_release);
     g_disk_usage_ready.store(false, std::memory_order_release);
+    DiskUsageFilter::SetConversationIdOffset(DiskUsageFilter::kDefaultConversationIdOffset);
+    g_wxid_offset.store(kDefaultWxidOffset, std::memory_order_release);
+    g_display_name_offset.store(kDefaultWxidOffset + kDefaultDisplayNameDelta, std::memory_order_release);
+    g_display_name_calibrated.store(false, std::memory_order_release);
+    g_vm_inner_offset.store(0xF8, std::memory_order_release);
+    g_vm_selected_item_offset.store(0x58, std::memory_order_release);
+    g_search_expanded_off.store(0x08, std::memory_order_release);
+    g_search_collapse_off.store(0x0C, std::memory_order_release);
+    g_search_header_off.store(0x38, std::memory_order_release);
+    g_search_more_off.store(0x39, std::memory_order_release);
+    g_search_vec_off.store(0x48, std::memory_order_release);
+    g_search_ensure_slot.store(5, std::memory_order_release);
+    g_set_current_chat = nullptr;
     SetAntiRevokeEnabled(false);
     {
         std::lock_guard<std::mutex> plk(g_patch_mutex);

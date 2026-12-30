@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-17",
+  "updated_at": "2026-12-30",
   "apps": {
     "Weixin": {
       "target_module": "Weixin.dll",
@@ -77,7 +77,7 @@
         {
           "version": "4.2.1.11",
           "start_version": "4.2.1.0",
-          "end_version": "4.2.9.99",
+          "end_version": "4.2.1.99",
           "hooks": {
             "session_list_filter": {
               "description": "mmui::ChatMasterViewModel::GetCurrentSessionVector (RVA 0x4758A20)",
@@ -198,6 +198,157 @@
             "voip_ringtone_play": {
               "description": "VoipRingtone::Play (RVA 0x21A2E70, plays :/multimedia/wav/voip_phone_ringing.wav)",
               "pattern": "55 41 56 56 57 53 48 83 EC 70 48 8D 6C 24 70 48 C7 45 F8 FE FF FF FF 48 89 CE B9 20 01 00 00 E8 ?? ?? ?? ?? 90 48 89 45 E0 48 89 C1",
+              "offset": 0,
+              "enabled": true
+            }
+          }
+        },
+        {
+          "version": "4.2.2+ (auto-adaptive)",
+          "start_version": "4.2.2.0",
+          "end_version": "",
+          "hooks": {
+            "session_list_filter": {
+              "description": "mmui::ChatMasterViewModel::GetCurrentSessionVector (stack-free body + .pdata)",
+              "pattern": "48 89 CE 48 8B 79 ?? 0F 57 C0 0F 29 45 ?? 0F 29 45 ?? 48 8B 5F ?? 48 83 7F ?? 10",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "session_list_by_key_filter": {
+              "description": "mmui::ChatMasterViewModel::GetSessionVectorByKey (stack-free body + .pdata, auto-extracts vm_inner_offset)",
+              "pattern": "49 89 D0 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 ?? 48 8B 89 ?? ?? 00 00 48 83 C1 ?? 48 8D 54 24 ?? E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "session_list_create_cell": {
+              "description": "mmui::ChatSessionListDelegate::createCell (stack-free body + kStickyFolder string fallback)",
+              "pattern": "44 89 C6 48 89 D3 48 89 CF 48 8B 41 ?? 48 85 C0 74 0A F0 FF 40 08",
+              "resolve_func_start": true,
+              "xref_string": "kStickyFolder",
+              "offset": 0,
+              "enabled": true
+            },
+            "virtual_list_reload": {
+              "description": "VirtualListView::ReloadData(listView, -1, 0) (stack-free body + .pdata)",
+              "pattern": "89 D0 F7 D0 44 09 C0 75 17 48 8D 54 24 ?? 48 89 CE E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "chat_clear_current": {
+              "description": "mmui::ChatMasterViewModel::SetCurrentChat (stack-free body + .pdata, auto-extracts vm_inner, selected_item & wxid offsets)",
+              "pattern": "48 8B 81 ?? ?? 00 00 48 8B 40 ?? 48 85 C0 0F 95 C1 48 8B 3A 48 39 F8 0F 94 C0 20 C8 3C 01",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "search_result_filter": {
+              "description": "SearchSection::GetVisibleCount (stack-free body + .pdata, auto-extracts SearchSection flags/limit offsets)",
+              "pattern": "48 89 CE 48 8B 01 0F B6 59 ?? FF 10 84 DB 75 08 8B 4E ?? 39 C8 0F 43 C1 85 C0 0F 95 C1",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "search_result_get_item": {
+              "description": "SearchSection::GetItemAt (stack-free body + .pdata, auto-extracts SearchSection vector & vtable slot offsets)",
+              "pattern": "44 89 C3 48 89 D6 48 89 CF 45 85 C0 75 20 80 7F ?? 01 75 1A 48 8B 47 ?? 48 85 C0 0F",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "anti_revoke_1": {
+              "description": "In-memory anti-revoke conditional jump #1 (stack-free string-xref + branch scan: 0F 84 -> 90 E9)",
+              "pattern": "",
+              "xref_string": "weixin://revoke_edit_click",
+              "xref_tag": "revokemsg",
+              "offset": 0,
+              "enabled": true
+            },
+            "anti_revoke_2": {
+              "description": "In-memory anti-revoke conditional jump #2 (stack-free string-xref + branch scan: 0F 84 -> 90 E9)",
+              "pattern": "",
+              "xref_string": "revoke_climsgid",
+              "xref_tag": "revokemsg",
+              "offset": 0,
+              "enabled": true
+            },
+            "voip_ui_show_call": {
+              "description": "VoipUIService::ShowCallWindow (stack-free body + .pdata)",
+              "pattern": "48 89 CF 48 8D B1 ?? ?? 00 00 48 89 F1 E8 ?? ?? ?? ?? 48 8D 9F ?? ?? 00 00 48 8B 87 ?? ?? 00 00 48 83 F8 02 74 ?? 48 83 F8 01 0F 85",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "notify_sound_play": {
+              "description": "mmui::MessageNotificationUIService::PlayMessageNotifySound (stack-free body + .pdata, no negative epilogue offset)",
+              "pattern": "84 DB 74 ?? 48 8B 4E ?? 48 85 C9 74 ?? E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 4E ?? 48 8B 96 ?? ?? 00 00 41 B0 01 41 B9 F5 01 00 00 E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "notify_new_msg": {
+              "description": "mmui::MessageNotificationUIService::OnNewMessageNotify (stack-free body + .pdata + unique caller of notify_sound_play fallback)",
+              "pattern": "48 89 F9 E8 ?? ?? ?? ?? 90 48 89 C7 48 89 C1 E8 ?? ?? ?? ?? 90 84 C0 75 ?? 48 89 F9 E8 ?? ?? ?? ?? 90 84 C0 75 ?? 48 89 F9 E8 ?? ?? ?? ?? 90 84 C0 75 ?? 48 89 F1 E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "tray_mouse_hovered": {
+              "description": "mmui::MessageNotificationUIService::TrayMouseHovered (stack-free body + Qt QMetaObject slot fallback)",
+              "pattern": "8B 40 04 31 D2 85 C0 48 0F 44 CA 48 8B 41 ?? F6 40 09 80 0F 85 ?? ?? 00 00 48 89 F1 E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_build": {
+              "description": "Build disk-usage list models (stack-free body + DiskUsage-GenData string fallback)",
+              "pattern": "48 89 8D ?? ?? 00 00 49 83 39 00",
+              "resolve_func_start": true,
+              "xref_string": "DiskUsage-GenData",
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_add_attachment": {
+              "description": "Add an attachment to a disk-usage conversation row (stack-free body + .pdata, auto-extracts row id offset)",
+              "pattern": "48 8B 02 48 85 C0 74 ?? 49 83 78 10 00 74 ?? 4C 89 CE 8B 51 ?? 8B 80 ?? ?? 00 00 39 C2 0F 47 C2 89 41 ?? 4C 01 71 ??",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "disk_usage_add_extra": {
+              "description": "Add supplemental storage to a disk-usage conversation row (stack-free body + .pdata, auto-extracts row id offset)",
+              "pattern": "4C 89 CE 48 89 CF 8B 41 ?? 44 39 C0 41 0F 46 C0 89 41 ?? 4C 01 49 ?? 48 83 C7 ??",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "tray_unread_set_items": {
+              "description": "mmui::UnreadMessageHoverWindow list update (stack-free body + .pdata, auto-extracts window rows offset)",
+              "pattern": "48 89 CE 48 8B 02 48 3B 42 08 75 18 48 8B 46 ?? F6 40 09 80 74 0E 48 89 F1 48 89 D7 E8 ?? ?? ?? ?? 48 89 FA 48 8D 8E ?? ?? 00 00",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "tray_unread_show": {
+              "description": "mmui::UnreadMessageHoverWindow display after hover timer (stack-free body + call-pair fallback)",
+              "pattern": "8B 86 ?? ?? 00 00 3B 07 75 21 8B 86 ?? ?? 00 00 3B 47 08 75 16 8B 86 ?? ?? 00 00 3B 47 04",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "voip_tray_show": {
+              "description": "mmui::VOIPTrayWindow::Show (stack-free body + .pdata)",
+              "pattern": "41 B8 02 00 00 00 E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 90 48 89 C7 48 8D 0D ?? ?? ?? ?? BA 0E 00 00 00 E8",
+              "resolve_func_start": true,
+              "offset": 0,
+              "enabled": true
+            },
+            "voip_ringtone_play": {
+              "description": "VoipRingtone::Play (stack-free body + .pdata)",
+              "pattern": "BA 67 00 00 00 45 31 C0 45 31 C9 E8 ?? ?? ?? ?? 90 48 8B 4E ??",
+              "resolve_func_start": true,
               "offset": 0,
               "enabled": true
             }
